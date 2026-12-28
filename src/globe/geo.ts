@@ -1,0 +1,160 @@
+import * as THREE from "three";
+
+export const GLOBE_RADIUS = 1;
+const LINE_RADIUS = 1.0035;
+const MAX_LON_JUMP = 40;
+
+type Position = [number, number] | [number, number, number];
+
+type PolygonGeometry = {
+  type: "Polygon";
+  coordinates: Position[][];
+};
+
+type MultiPolygonGeometry = {
+  type: "MultiPolygon";
+  coordinates: Position[][][];
+};
+
+type CountryFeature = {
+  type: "Feature";
+  geometry: PolygonGeometry | MultiPolygonGeometry | null;
+};
+
+export type CountryCollection = {
+  type: "FeatureCollection";
+  features: CountryFeature[];
+};
+
+export function lonLatToVector3(
+  lon: number,
+  lat: number,
+  radius: number,
+  target = new THREE.Vector3(),
+): THREE.Vector3 {
+  const phi = THREE.MathUtils.degToRad(90 - lat);
+  const theta = THREE.MathUtils.degToRad(lon + 180);
+  const sinPhi = Math.sin(phi);
+  target.set(
+    -radius * sinPhi * Math.cos(theta),
+    radius * Math.cos(phi),
+    radius * sinPhi * Math.sin(theta),
+  );
+  return target;
+}
+
+function pushSegment(
+  positions: number[],
+  a: THREE.Vector3,
+  b: THREE.Vector3,
+): void {
+  positions.push(a.x, a.y, a.z, b.x, b.y, b.z);
+}
+
+function appendRing(positions: number[], ring: Position[], radius: number): void {
+  if (ring.length < 2) return;
+
+  const point = new THREE.Vector3();
+  const previous = new THREE.Vector3();
+  let hasPrevious = false;
+  let previousLon = 0;
+
+  for (let i = 0; i < ring.length; i += 1) {
+    const coord = ring[i];
+    const lon = coord[0];
+    const lat = coord[1];
+    lonLatToVector3(lon, lat, radius, point);
+
+    if (hasPrevious) {
+      const lonJump = Math.abs(lon - previousLon);
+      if (lonJump <= MAX_LON_JUMP && lonJump <= 180) {
+        pushSegment(positions, previous, point);
+      }
+    }
+
+    previous.copy(point);
+    previousLon = lon;
+    hasPrevious = true;
+  }
+}
+
+function appendGeometry(
+  positions: number[],
+  geometry: PolygonGeometry | MultiPolygonGeometry,
+  radius: number,
+): void {
+  if (geometry.type === "Polygon") {
+    for (const ring of geometry.coordinates) {
+      appendRing(positions, ring, radius);
+    }
+    return;
+  }
+
+  for (const polygon of geometry.coordinates) {
+    for (const ring of polygon) {
+      appendRing(positions, ring, radius);
+    }
+  }
+}
+
+export function buildCountryOutlineGeometry(
+  collection: CountryCollection,
+  radius = LINE_RADIUS,
+): THREE.BufferGeometry {
+  const positions: number[] = [];
+
+  for (const feature of collection.features) {
+    if (!feature.geometry) continue;
+    appendGeometry(positions, feature.geometry, radius);
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute(
+    "position",
+    new THREE.Float32BufferAttribute(positions, 3),
+  );
+  return geometry;
+}
+
+export function buildGraticuleGeometry(
+  radius = LINE_RADIUS - 0.0008,
+  stepDegrees = 15,
+  samples = 128,
+): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const point = new THREE.Vector3();
+  const previous = new THREE.Vector3();
+
+  for (let lon = -180; lon < 180; lon += stepDegrees) {
+    let hasPrevious = false;
+    for (let i = 0; i <= samples; i += 1) {
+      const lat = -90 + (180 * i) / samples;
+      lonLatToVector3(lon, lat, radius, point);
+      if (hasPrevious) pushSegment(positions, previous, point);
+      previous.copy(point);
+      hasPrevious = true;
+    }
+  }
+
+  for (let lat = -75; lat <= 75; lat += stepDegrees) {
+    let hasPrevious = false;
+    let previousLon = 0;
+    for (let i = 0; i <= samples; i += 1) {
+      const lon = -180 + (360 * i) / samples;
+      lonLatToVector3(lon, lat, radius, point);
+      if (hasPrevious && Math.abs(lon - previousLon) <= MAX_LON_JUMP) {
+        pushSegment(positions, previous, point);
+      }
+      previous.copy(point);
+      previousLon = lon;
+      hasPrevious = true;
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute(
+    "position",
+    new THREE.Float32BufferAttribute(positions, 3),
+  );
+  return geometry;
+}
