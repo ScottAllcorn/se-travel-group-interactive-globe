@@ -1,7 +1,7 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { sql } from "./db";
-import { hashPassword } from "./passwords";
+import { hashPassword, verifyPassword } from "./passwords";
 
 const LOCAL_CREDENTIALS =
   "/cursor/stores/bot/se-travel-group/globe/credentials/initial-logins.txt";
@@ -34,6 +34,12 @@ const ACCOUNT_META: Record<
   },
 };
 
+type UserSecretRow = {
+  id: string;
+  password_hash: string;
+  secret_fingerprint: string | null;
+};
+
 export async function userCount(): Promise<number> {
   const rows = await sql<{ count: string | number }>(
     "select count(*)::int as count from users",
@@ -41,11 +47,22 @@ export async function userCount(): Promise<number> {
   return Number(rows[0]?.count ?? 0);
 }
 
+function fingerprintSecret(secret: string): string {
+  return createHash("sha256").update(secret).digest("hex");
+}
+
+async function findUser(username: string): Promise<UserSecretRow | null> {
+  const rows = await sql<UserSecretRow>(
+    `select id, password_hash, secret_fingerprint
+       from users
+      where lower(username) = $1`,
+    [username],
+  );
+  return rows[0] ?? null;
+}
+
 async function usernameExists(username: string): Promise<boolean> {
-  const rows = await sql("select id from users where lower(username) = $1", [
-    username,
-  ]);
-  return Boolean(rows[0]);
+  return Boolean(await findUser(username));
 }
 
 async function ensureDemoCustomer(): Promise<string> {
@@ -82,11 +99,60 @@ export async function ensureAccount(account: SeedAccount): Promise<boolean> {
   return true;
 }
 
+async function syncAccountFromSecret(account: SeedAccount): Promise<void> {
+  const fingerprint = fingerprintSecret(account.password);
+  const existing = await findUser(account.username);
+
+  if (!existing) {
+    const customerId =
+      account.role === "customer" ? await ensureDemoCustomer() : null;
+    await sql(
+      `insert into users (id, username, password_hash, role, customer_id, active, secret_fingerprint)
+       values ($1, $2, $3, $4, $5, true, $6)`,
+      [
+        randomUUID(),
+        account.username,
+        await hashPassword(account.password),
+        account.role,
+        customerId,
+        fingerprint,
+      ],
+    );
+    return;
+  }
+
+  if (existing.secret_fingerprint === fingerprint) {
+    return;
+  }
+
+  if (
+    !existing.secret_fingerprint &&
+    (await verifyPassword(existing.password_hash, account.password))
+  ) {
+    await sql("update users set secret_fingerprint = $1 where id = $2", [
+      fingerprint,
+      existing.id,
+    ]);
+    return;
+  }
+
+  await sql(
+    "update users set password_hash = $1, secret_fingerprint = $2 where id = $3",
+    [await hashPassword(account.password), fingerprint, existing.id],
+  );
+  await sql("delete from sessions where user_id = $1", [existing.id]);
+}
+
 export async function seedFromSecrets(): Promise<void> {
   for (const [username, meta] of Object.entries(ACCOUNT_META)) {
     const password = process.env[meta.secretName]?.trim() ?? "";
-    if (password.length < 16) continue;
-    await ensureAccount({
+    if (password.length < 12) {
+      console.warn(
+        `Skipping login seed for ${meta.secretName}: secret is missing or shorter than 12 characters.`,
+      );
+      continue;
+    }
+    await syncAccountFromSecret({
       username,
       password,
       role: meta.role,
