@@ -134,6 +134,9 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   if (action === "deactivate") {
+    if (target[0].role === "admin") {
+      return Response.json({ error: "Admin logins cannot be changed here." }, { status: 400 });
+    }
     await sql("update users set active = false where id = $1", [userId]);
     await sql("delete from sessions where user_id = $1", [userId]);
     return Response.json({ ok: true }, { headers: { "Cache-Control": "private, no-store" } });
@@ -149,6 +152,9 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   if (action === "reset") {
+    if (target[0].role === "admin") {
+      return Response.json({ error: "Admin logins cannot be changed here." }, { status: 400 });
+    }
     const generated = Boolean(body.generatePassword) || !String(body.password ?? "");
     const password = generated
       ? generatePassword(20)

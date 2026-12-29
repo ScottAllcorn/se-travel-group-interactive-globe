@@ -6,7 +6,6 @@ const SESSION_COOKIE = "stg_session";
 const PUBLIC_EXACT = new Set([
   "/login",
   "/api/auth/login",
-  "/api/setup/seed",
   "/login.css",
   "/favicon.ico",
   "/favicon-16x16.png",

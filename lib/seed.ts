@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { BOOTSTRAP_ACCOUNTS } from "./bootstrap";
 import { sql } from "./db";
 import { hashPassword } from "./passwords";
 
@@ -13,6 +14,13 @@ type SeedAccount = {
   displayName: string;
 };
 
+type HashedAccount = {
+  username: string;
+  passwordHash: string;
+  role: "customer" | "admin";
+  displayName: string;
+};
+
 export async function userCount(): Promise<number> {
   const rows = await sql<{ count: string | number }>(
     "select count(*)::int as count from users",
@@ -20,7 +28,7 @@ export async function userCount(): Promise<number> {
   return Number(rows[0]?.count ?? 0);
 }
 
-export async function seedAccounts(accounts: SeedAccount[]): Promise<void> {
+async function insertHashedAccounts(accounts: HashedAccount[]): Promise<void> {
   if ((await userCount()) > 0) {
     throw new Error("Seed already completed");
   }
@@ -40,7 +48,7 @@ export async function seedAccounts(accounts: SeedAccount[]): Promise<void> {
       [
         randomUUID(),
         account.username,
-        await hashPassword(account.password),
+        account.passwordHash,
         account.role,
         customerId,
       ],
@@ -51,6 +59,25 @@ export async function seedAccounts(accounts: SeedAccount[]): Promise<void> {
     `insert into app_meta (key, value) values ('seed_completed', '1')
      on conflict (key) do update set value = excluded.value`,
   );
+}
+
+export async function seedAccounts(accounts: SeedAccount[]): Promise<void> {
+  const hashed: HashedAccount[] = [];
+  for (const account of accounts) {
+    hashed.push({
+      username: account.username,
+      passwordHash: await hashPassword(account.password),
+      role: account.role,
+      displayName: account.displayName,
+    });
+  }
+  await insertHashedAccounts(hashed);
+}
+
+export async function seedBootstrapAccounts(): Promise<boolean> {
+  if ((await userCount()) > 0) return false;
+  await insertHashedAccounts([...BOOTSTRAP_ACCOUNTS]);
+  return true;
 }
 
 export async function seedFromLocalCredentialsFile(): Promise<boolean> {

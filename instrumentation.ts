@@ -1,9 +1,14 @@
 export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
-  const { seedFromLocalCredentialsFile } = await import("./lib/seed");
+  const { seedBootstrapAccounts, seedFromLocalCredentialsFile } = await import(
+    "./lib/seed"
+  );
   try {
-    await seedFromLocalCredentialsFile();
+    const seeded = await seedBootstrapAccounts();
+    if (!seeded) {
+      await seedFromLocalCredentialsFile();
+    }
   } catch {
-    // Local seed is best-effort; login stays closed until accounts exist.
+    // Login stays closed until accounts exist.
   }
 }
