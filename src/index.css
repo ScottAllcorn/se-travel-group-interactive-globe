@@ -105,6 +105,23 @@ button {
   transform: translateX(-50%);
 }
 
+.control-dock form {
+  margin: 0;
+}
+
+.session-user {
+  position: absolute;
+  top: calc(100vw * 300 / 2400 + 12px);
+  left: 28px;
+  z-index: 2;
+  margin: 0;
+  color: var(--faint);
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
 .control-button {
   appearance: none;
   border: 1px solid var(--line);
@@ -116,6 +133,7 @@ button {
   font-weight: 500;
   letter-spacing: 0.08em;
   text-transform: uppercase;
+  text-decoration: none;
   cursor: pointer;
   backdrop-filter: blur(10px);
   transition:

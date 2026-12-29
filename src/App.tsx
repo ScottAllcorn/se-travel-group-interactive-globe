@@ -1,7 +1,15 @@
+"use client";
+
 import { useCallback, useState } from "react";
 import { GlobeCanvas } from "./components/GlobeCanvas";
 
-export function App() {
+export function App({
+  username,
+  role,
+}: {
+  username?: string;
+  role?: "customer" | "admin";
+}) {
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [autoRotate, setAutoRotate] = useState(false);
@@ -60,7 +68,18 @@ export function App() {
         >
           {autoRotate ? "Auto-Rotate On" : "Auto-Rotate"}
         </button>
+        {role === "admin" ? (
+          <a className="control-button" href="/admin">
+            Admin
+          </a>
+        ) : null}
+        <form method="post" action="/api/auth/logout">
+          <button type="submit" className="control-button">
+            Sign Out
+          </button>
+        </form>
       </div>
+      {username ? <p className="session-user">{username}</p> : null}
 
       <p className="interaction-hint">Drag to rotate · Scroll or pinch to zoom</p>
       <p className="phase-note">Phase 1 · Bare 3D Globe</p>
