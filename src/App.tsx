@@ -28,19 +28,20 @@ export function App() {
       </div>
 
       <header className="app-header">
-        <div className="brand-lockup">
-          <img
-            className="brand-logo"
-            src="/se-travel-group-logo-lockup.png"
-            alt="SE Travel Group"
-            width={933}
-            height={465}
+        <picture>
+          <source
+            srcSet="/se-travel-group-page-banner-primary-left-dark.svg"
+            type="image/svg+xml"
           />
-          <div className="brand-copy">
-            <p className="brand-kicker">SE Travel Group</p>
-            <h1>SE Travel Group Interactive Globe</h1>
-          </div>
-        </div>
+          <img
+            className="page-banner"
+            src="/se-travel-group-page-banner-primary-left-dark.png"
+            alt="SE Travel Group"
+            width={2400}
+            height={300}
+          />
+        </picture>
+        <h1>SE Travel Group Interactive Globe</h1>
       </header>
 
       <div className="control-dock" role="toolbar" aria-label="Globe controls">

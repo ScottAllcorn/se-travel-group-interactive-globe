@@ -44,7 +44,10 @@ button {
 
 .globe-stage {
   position: absolute;
-  inset: 0;
+  top: calc(100vw * 300 / 2400);
+  right: 0;
+  bottom: 0;
+  left: 0;
 }
 
 .globe-canvas {
@@ -65,46 +68,31 @@ button {
   left: 0;
   right: 0;
   z-index: 2;
-  padding: 22px 28px;
+  padding: 0;
   pointer-events: none;
 }
 
-.brand-lockup {
+.app-header picture,
+.page-banner {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.app-header h1 {
+  position: absolute;
+  top: 0;
+  right: 28px;
   display: flex;
   align-items: center;
-  gap: 16px;
-  max-width: min(720px, calc(100vw - 40px));
-}
-
-.brand-logo {
-  display: block;
-  flex: 0 0 auto;
-  height: 96px;
-  width: auto;
-  max-width: none;
-  object-fit: contain;
-}
-
-.brand-copy {
-  min-width: 0;
-}
-
-.brand-kicker {
-  margin: 0 0 4px;
-  color: var(--gold);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.28em;
-  text-transform: uppercase;
-}
-
-.brand-copy h1 {
+  height: calc(100vw * 300 / 2400);
   margin: 0;
   color: var(--text);
   font-size: clamp(15px, 1.7vw, 20px);
   font-weight: 500;
   letter-spacing: 0.01em;
   line-height: 1.25;
+  white-space: nowrap;
 }
 
 .control-dock {
@@ -193,20 +181,16 @@ button {
 }
 
 @media (max-width: 760px) {
-  .app-header {
-    padding: 16px 16px 0;
+  .app-header h1 {
+    position: static;
+    display: block;
+    height: auto;
+    padding: 10px 16px 8px;
+    white-space: normal;
   }
 
-  .brand-lockup {
-    gap: 12px;
-  }
-
-  .brand-logo {
-    height: 64px;
-  }
-
-  .brand-kicker {
-    letter-spacing: 0.2em;
+  .globe-stage {
+    top: calc(100vw * 300 / 2400 + 52px);
   }
 
   .control-dock {
