@@ -30,12 +30,12 @@ export function App() {
       <header className="app-header">
         <picture>
           <source
-            srcSet="/se-travel-group-page-banner-primary-left-dark.svg"
+            srcSet="/se-travel-group-page-banner-primary-left-dark-transparent.svg"
             type="image/svg+xml"
           />
           <img
             className="page-banner"
-            src="/se-travel-group-page-banner-primary-left-dark.png"
+            src="/se-travel-group-page-banner-primary-left-dark-transparent.png"
             alt="SE Travel Group"
             width={2400}
             height={300}
