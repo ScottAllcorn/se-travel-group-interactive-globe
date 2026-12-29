@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { BOOTSTRAP_ACCOUNTS } from "./bootstrap";
 import { sql } from "./db";
 import { hashPassword } from "./passwords";
 
@@ -14,11 +13,25 @@ type SeedAccount = {
   displayName: string;
 };
 
-type HashedAccount = {
-  username: string;
-  passwordHash: string;
-  role: "customer" | "admin";
-  displayName: string;
+const ACCOUNT_META: Record<
+  string,
+  { role: "customer" | "admin"; displayName: string; secretName: string }
+> = {
+  demo: {
+    role: "customer",
+    displayName: "Demo Client",
+    secretName: "GLOBE_DEMO_PASSWORD",
+  },
+  scott: {
+    role: "admin",
+    displayName: "Scott",
+    secretName: "GLOBE_SCOTT_PASSWORD",
+  },
+  erien: {
+    role: "admin",
+    displayName: "Erien",
+    secretName: "GLOBE_ERIEN_PASSWORD",
+  },
 };
 
 export async function userCount(): Promise<number> {
@@ -28,78 +41,73 @@ export async function userCount(): Promise<number> {
   return Number(rows[0]?.count ?? 0);
 }
 
-async function insertHashedAccounts(accounts: HashedAccount[]): Promise<void> {
-  if ((await userCount()) > 0) {
-    throw new Error("Seed already completed");
-  }
-
-  const demoCustomerId = randomUUID();
-  await sql(
-    "insert into customers (id, display_name) values ($1, $2)",
-    [demoCustomerId, "Demo Client"],
-  );
-
-  for (const account of accounts) {
-    const customerId =
-      account.role === "customer" ? demoCustomerId : null;
-    await sql(
-      `insert into users (id, username, password_hash, role, customer_id, active)
-       values ($1, $2, $3, $4, $5, true)`,
-      [
-        randomUUID(),
-        account.username,
-        account.passwordHash,
-        account.role,
-        customerId,
-      ],
-    );
-  }
-
-  await sql(
-    `insert into app_meta (key, value) values ('seed_completed', '1')
-     on conflict (key) do update set value = excluded.value`,
-  );
+async function usernameExists(username: string): Promise<boolean> {
+  const rows = await sql("select id from users where lower(username) = $1", [
+    username,
+  ]);
+  return Boolean(rows[0]);
 }
 
-export async function seedAccounts(accounts: SeedAccount[]): Promise<void> {
-  const hashed: HashedAccount[] = [];
-  for (const account of accounts) {
-    hashed.push({
-      username: account.username,
-      passwordHash: await hashPassword(account.password),
-      role: account.role,
-      displayName: account.displayName,
-    });
-  }
-  await insertHashedAccounts(hashed);
+async function ensureDemoCustomer(): Promise<string> {
+  const existing = await sql<{ id: string }>(
+    "select id from customers where display_name = $1",
+    ["Demo Client"],
+  );
+  if (existing[0]) return existing[0].id;
+  const id = randomUUID();
+  await sql("insert into customers (id, display_name) values ($1, $2)", [
+    id,
+    "Demo Client",
+  ]);
+  return id;
 }
 
-export async function seedBootstrapAccounts(): Promise<boolean> {
-  if ((await userCount()) > 0) return false;
-  await insertHashedAccounts([...BOOTSTRAP_ACCOUNTS]);
+export async function ensureAccount(account: SeedAccount): Promise<boolean> {
+  if (await usernameExists(account.username)) {
+    return false;
+  }
+  const customerId =
+    account.role === "customer" ? await ensureDemoCustomer() : null;
+  await sql(
+    `insert into users (id, username, password_hash, role, customer_id, active)
+     values ($1, $2, $3, $4, $5, true)`,
+    [
+      randomUUID(),
+      account.username,
+      await hashPassword(account.password),
+      account.role,
+      customerId,
+    ],
+  );
   return true;
 }
 
-export async function seedFromLocalCredentialsFile(): Promise<boolean> {
-  if ((await userCount()) > 0) return false;
+export async function seedFromSecrets(): Promise<void> {
+  for (const [username, meta] of Object.entries(ACCOUNT_META)) {
+    const password = process.env[meta.secretName]?.trim() ?? "";
+    if (password.length < 16) continue;
+    await ensureAccount({
+      username,
+      password,
+      role: meta.role,
+      displayName: meta.displayName,
+    });
+  }
+}
+
+export async function seedFromLocalCredentialsFile(): Promise<void> {
   let text = "";
   try {
     text = await readFile(LOCAL_CREDENTIALS, "utf8");
   } catch {
-    return false;
+    return;
   }
-  const accounts = parseCredentialLines(text);
-  if (accounts.length === 0) return false;
-  await seedAccounts(accounts);
-  return true;
+  for (const account of parseCredentialLines(text)) {
+    await ensureAccount(account);
+  }
 }
 
 export function parseCredentialLines(text: string): SeedAccount[] {
-  const defaults: Record<string, Omit<SeedAccount, "password" | "username">> = {
-    demo: { role: "customer", displayName: "Demo Client" },
-    scott: { role: "admin", displayName: "Scott" },
-    erien: { role: "admin", displayName: "Erien" },
-  };
   const accounts: SeedAccount[] = [];
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
@@ -107,9 +115,21 @@ export function parseCredentialLines(text: string): SeedAccount[] {
     const idx = line.indexOf(":");
     const username = line.slice(0, idx).trim().toLowerCase();
     const password = line.slice(idx + 1).trim();
-    const meta = defaults[username];
+    const meta = ACCOUNT_META[username];
     if (!meta || password.length < 16) continue;
-    accounts.push({ username, password, ...meta });
+    accounts.push({
+      username,
+      password,
+      role: meta.role,
+      displayName: meta.displayName,
+    });
   }
   return accounts;
+}
+
+export async function existingLoginNames(): Promise<string[]> {
+  const rows = await sql<{ username: string }>(
+    "select username from users where lower(username) in ('demo', 'scott', 'erien') order by username",
+  );
+  return rows.map((row) => row.username);
 }
