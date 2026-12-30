@@ -23,6 +23,7 @@ import { listTrips } from "./core/trips";
 export interface Env extends SecretMap {
   DB: D1Database;
   ASSETS: Fetcher;
+  ESRI_API_KEY?: string;
 }
 
 const PUBLIC_EXACT = new Set([
@@ -209,6 +210,23 @@ export default {
 
     if (pathname === "/api/trips" && request.method === "GET") {
       return listTrips(db, user);
+    }
+
+    if (pathname === "/api/satellite-key" && request.method === "GET") {
+      if (user.role !== "admin") {
+        return Response.json(
+          { error: "forbidden" },
+          { status: 403, headers: noStore() },
+        );
+      }
+      const key = env.ESRI_API_KEY?.trim();
+      if (!key) {
+        return Response.json(
+          { error: "satellite key is not configured" },
+          { status: 503, headers: noStore() },
+        );
+      }
+      return Response.json({ key }, { headers: noStore() });
     }
 
     if (pathname === "/api/admin/users") {

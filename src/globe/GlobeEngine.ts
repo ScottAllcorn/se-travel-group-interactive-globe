@@ -15,36 +15,7 @@ import {
   type CountryCollection,
   type DetailTile,
 } from "./geo";
-
-function catmullRom(p0: number, p1: number, p2: number, p3: number, t: number): number {
-  const t2 = t * t;
-  const t3 = t2 * t;
-  return 0.5 * (
-    2 * p1 +
-    (-p0 + p2) * t +
-    (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
-    (-p0 + 3 * p1 - 3 * p2 + p3) * t3
-  );
-}
-
-function smoothRoute(coordinates: LonLat[], samplesPerSegment = 4): LonLat[] {
-  if (coordinates.length < 2) return coordinates.slice();
-  const smoothed: LonLat[] = [coordinates[0]];
-  for (let i = 0; i < coordinates.length - 1; i += 1) {
-    const p0 = coordinates[Math.max(0, i - 1)];
-    const p1 = coordinates[i];
-    const p2 = coordinates[i + 1];
-    const p3 = coordinates[Math.min(coordinates.length - 1, i + 2)];
-    for (let sample = 1; sample <= samplesPerSegment; sample += 1) {
-      const t = sample / samplesPerSegment;
-      smoothed.push([
-        catmullRom(p0[0], p1[0], p2[0], p3[0], t),
-        catmullRom(p0[1], p1[1], p2[1], p3[1], t),
-      ]);
-    }
-  }
-  return smoothed;
-}
+import { SatelliteLayer, viewSpanKm } from "./satellite";
 
 function nearestIndex(points: LonLat[], target: LonLat): number {
   let best = 0;
@@ -61,19 +32,19 @@ function nearestIndex(points: LonLat[], target: LonLat): number {
   return best;
 }
 
-function sliceSmoothedRoute(
-  smoothed: LonLat[],
+function sliceRoute(
+  route: LonLat[],
   start: LonLat,
   end: LonLat,
 ): LonLat[] {
-  let from = nearestIndex(smoothed, start);
-  let to = nearestIndex(smoothed, end);
+  let from = nearestIndex(route, start);
+  let to = nearestIndex(route, end);
   if (from > to) {
     const swap = from;
     from = to;
     to = swap;
   }
-  return smoothed.slice(from, to + 1);
+  return route.slice(from, to + 1);
 }
 
 function densifyOnSphere(
@@ -139,7 +110,7 @@ function splitScreenDashSegments(
 }
 
 const VIEW_DIRECTION = new THREE.Vector3(1.18, 0.52, 4.92).normalize();
-const MIN_DISTANCE = 1.018;
+const MIN_DISTANCE = 1.012;
 const MAX_DISTANCE = 7.4;
 const FRAME_MARGIN = 1.34;
 const ROUTE_RADIUS = 1.0025;
@@ -218,6 +189,7 @@ export type GlobeEngineHandlers = {
     route: ScreenPoint[],
     countries: ProjectedCountry[],
   ) => void;
+  onImagery?: (visible: boolean) => void;
 };
 
 export class GlobeEngine {
@@ -258,6 +230,8 @@ export class GlobeEngine {
   private detailLoading: Promise<void> | null = null;
   private graticule: THREE.LineSegments | null = null;
   readonly imageryLayer = new THREE.Group();
+  private readonly satellite = new SatelliteLayer();
+  private imageryVisible = false;
   private readonly projected = new THREE.Vector3();
   private readonly world = new THREE.Vector3();
 
@@ -306,6 +280,7 @@ export class GlobeEngine {
     // Empty slot for a later satellite or imagery layer. Wireframe stays the
     // current surface; imagery can be parented here without changing outlines.
     this.imageryLayer.name = "imagery-layer";
+    this.imageryLayer.add(this.satellite.group);
     this.scene.add(this.imageryLayer);
 
     this.buildGlobeBody();
@@ -334,6 +309,12 @@ export class GlobeEngine {
         error instanceof Error ? error.message : "The globe could not be drawn.";
       this.handlers.onError?.(message);
     }
+  }
+
+  setSatellitePreview(enabled: boolean, key: string | null): void {
+    this.satellite.setKey(enabled ? key : null);
+    this.satellite.setEnabled(enabled && Boolean(key));
+    if (!enabled || !key) this.setImageryVisible(false);
   }
 
   setAutoRotate(enabled: boolean): void {
@@ -377,10 +358,12 @@ export class GlobeEngine {
           point[0] !== trip.route[index]?.[0] || point[1] !== trip.route[index]?.[1],
       );
 
-    const smoothed = trip.route.length >= 2 ? smoothRoute(trip.route) : [];
-    if (smoothed.length >= 2) {
+    // Draw the stored centerline itself. A spline would pull a detailed river
+    // route off the mapped channel between vertices.
+    const routeLine = trip.route.length >= 2 ? trip.route : [];
+    if (routeLine.length >= 2) {
       this.addRouteStroke(
-        smoothed,
+        routeLine,
         0xf3a84f,
         ROUTE_RADIUS,
         false,
@@ -396,9 +379,9 @@ export class GlobeEngine {
       const start = segment.coordinates[0];
       const end = segment.coordinates[segment.coordinates.length - 1];
       const piece =
-        smoothed.length >= 2
-          ? sliceSmoothedRoute(smoothed, start, end)
-          : smoothRoute(segment.coordinates);
+        routeLine.length >= 2
+          ? sliceRoute(routeLine, start, end)
+          : segment.coordinates;
       if (piece.length >= 2) {
         this.addScenicStroke(piece);
       }
@@ -785,6 +768,7 @@ export class GlobeEngine {
     cancelAnimationFrame(this.frameId);
     this.resizeObserver?.disconnect();
     this.canvas.removeEventListener("webglcontextlost", this.handleContextLost);
+    this.satellite.dispose();
     this.controls.dispose();
 
     this.scene.traverse((object) => {
@@ -895,6 +879,8 @@ export class GlobeEngine {
     });
     material.resolution.set(this.canvas.clientWidth || 1, this.canvas.clientHeight || 1);
     material.userData.baseWidth = linewidth;
+    material.userData.baseColor = color;
+    material.userData.baseOpacity = opacity;
     this.prepareLineMaterial(material, false);
     this.outlineMaterials.push(material);
     const lines = new LineSegments2(geometry, material);
@@ -908,7 +894,34 @@ export class GlobeEngine {
     const showDetail = close && this.detailReady;
     if (this.lowDetailLines) this.lowDetailLines.visible = !showDetail;
     if (this.detailLayer) this.detailLayer.visible = showDetail;
-    if (this.graticule) this.graticule.visible = !close;
+    if (this.graticule) this.graticule.visible = !close && this.satellite.getOpacity() < 0.2;
+  }
+
+  private applyImageryStyle(): void {
+    const opacity = this.satellite.getOpacity();
+    const imagery = opacity > 0.15;
+    for (const material of this.outlineMaterials) {
+      const base = material.userData.baseColor as number | undefined;
+      const baseOpacity = material.userData.baseOpacity as number | undefined;
+      if (base === undefined) continue;
+      // White and pale cyan stay readable on satellite photography.
+      const imageryColor = base === 0xd7e7f2 ? 0xd7f3ff : 0xffffff;
+      material.color.set(imagery ? imageryColor : base);
+      if (baseOpacity !== undefined) {
+        material.opacity = imagery ? Math.min(1, baseOpacity + 0.12) : baseOpacity;
+      }
+    }
+    this.canvas.dataset.satelliteOpacity = opacity.toFixed(2);
+    this.canvas.dataset.satelliteTiles = String(this.satellite.tilesLoaded);
+    this.canvas.dataset.satelliteRequested = String(this.satellite.tilesRequested);
+    this.canvas.dataset.viewSpanKm = viewSpanKm(this.camera).toFixed(1);
+    this.setImageryVisible(opacity > 0.2);
+  }
+
+  private setImageryVisible(visible: boolean): void {
+    if (this.imageryVisible === visible) return;
+    this.imageryVisible = visible;
+    this.handlers.onImagery?.(visible);
   }
 
   private ensureDetailLayer(): Promise<void> {
@@ -1036,6 +1049,9 @@ export class GlobeEngine {
     this.controls.update();
     this.updateRouteStyle();
     this.updateLevelOfDetail();
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    this.satellite.update(this.camera, (this.canvas.clientWidth || 1) * pixelRatio);
+    this.applyImageryStyle();
     this.dashClock += 0.0007;
     for (const material of this.dashedMaterials) {
       material.dashOffset = -this.dashClock;

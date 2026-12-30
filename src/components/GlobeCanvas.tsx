@@ -11,6 +11,8 @@ type GlobeCanvasProps = {
   autoRotate: boolean;
   resetToken: number;
   trip: TripOverlay | null;
+  satelliteEnabled?: boolean;
+  satelliteKey?: string | null;
   onReady: () => void;
   onError: (message: string) => void;
   onMarkers: (
@@ -18,20 +20,28 @@ type GlobeCanvasProps = {
     route: ScreenPoint[],
     countries: ProjectedCountry[],
   ) => void;
+  onImagery?: (visible: boolean) => void;
 };
 
 export function GlobeCanvas({
   autoRotate,
   resetToken,
   trip,
+  satelliteEnabled = false,
+  satelliteKey = null,
   onReady,
   onError,
   onMarkers,
+  onImagery,
 }: GlobeCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<GlobeEngine | null>(null);
   const tripRef = useRef(trip);
   tripRef.current = trip;
+  const satelliteEnabledRef = useRef(satelliteEnabled);
+  const satelliteKeyRef = useRef(satelliteKey);
+  satelliteEnabledRef.current = satelliteEnabled;
+  satelliteKeyRef.current = satelliteKey;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -39,7 +49,7 @@ export function GlobeCanvas({
 
     let engine: GlobeEngine;
     try {
-      engine = new GlobeEngine(canvas, { onReady, onError, onMarkers });
+      engine = new GlobeEngine(canvas, { onReady, onError, onMarkers, onImagery });
     } catch (error) {
       onError(error instanceof Error ? error.message : "WebGL failed to start.");
       return;
@@ -48,13 +58,17 @@ export function GlobeCanvas({
     engineRef.current = engine;
     void engine.start().then(() => {
       engine.setTripOverlay(tripRef.current);
+      engine.setSatellitePreview(
+        Boolean(satelliteEnabledRef.current),
+        satelliteKeyRef.current ?? null,
+      );
     });
 
     return () => {
       engine.dispose();
       engineRef.current = null;
     };
-  }, [onReady, onError, onMarkers]);
+  }, [onReady, onError, onMarkers, onImagery]);
 
   useEffect(() => {
     engineRef.current?.setAutoRotate(autoRotate);
@@ -68,6 +82,10 @@ export function GlobeCanvas({
   useEffect(() => {
     engineRef.current?.setTripOverlay(trip);
   }, [trip]);
+
+  useEffect(() => {
+    engineRef.current?.setSatellitePreview(Boolean(satelliteEnabled), satelliteKey ?? null);
+  }, [satelliteEnabled, satelliteKey]);
 
   return (
     <canvas

@@ -307,9 +307,9 @@ function countryCandidates(
     addCandidate(candidates, seen, country, point.lon, point.lat);
   }
 
-  for (const distance of [1.05, 1.4, 1.8, 2.2]) {
-    for (let step = 0; step < 12; step += 1) {
-      const angle = (step / 12) * Math.PI * 2;
+  for (const distance of [1.05, 1.4, 1.8, 2.2, 2.6, 3.1]) {
+    for (let step = 0; step < 16; step += 1) {
+      const angle = (step / 16) * Math.PI * 2;
       addCandidate(
         candidates,
         seen,
@@ -317,6 +317,19 @@ function countryCandidates(
         preferred[0] + Math.cos(angle) * distance,
         preferred[1] + Math.sin(angle) * distance,
       );
+    }
+  }
+
+  // Narrow border countries can be covered by stop labels on a small screen.
+  // Extra inland samples give the label a free in-country spot away from the river.
+  const inlandStride = Math.max(1, Math.floor(samples.length / 8));
+  for (let i = 0; i < samples.length; i += inlandStride) {
+    const sample = samples[i];
+    for (const dLat of [0.35, 0.55, 0.8, 1.1, 1.45]) {
+      for (const dLon of [-0.9, -0.45, 0, 0.45, 0.9]) {
+        addCandidate(candidates, seen, country, sample.lon + dLon, sample.lat + dLat);
+        addCandidate(candidates, seen, country, sample.lon + dLon, sample.lat - dLat);
+      }
     }
   }
 

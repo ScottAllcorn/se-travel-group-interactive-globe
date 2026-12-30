@@ -525,14 +525,15 @@ function layoutCountryLabels(
       ) {
         continue;
       }
-      if (occupied.some((other) => rectsOverlap(rect, other, 2))) continue;
+      if (occupied.some((other) => overlapArea(rect, other) > 0)) continue;
       if (
         placed.some((other) =>
-          rectsOverlap(
-            rect,
-            { x: other.x - other.w / 2, y: other.y - other.h / 2, w: other.w, h: other.h },
-            6,
-          ),
+          overlapArea(rect, {
+            x: other.x - other.w / 2,
+            y: other.y - other.h / 2,
+            w: other.w,
+            h: other.h,
+          }) > 0,
         )
       ) {
         continue;
@@ -572,6 +573,9 @@ export function App({
   const [error, setError] = useState<string | null>(null);
   const [autoRotate, setAutoRotate] = useState(false);
   const [resetToken, setResetToken] = useState(0);
+  const [satellitePreview, setSatellitePreview] = useState(false);
+  const [satelliteKey, setSatelliteKey] = useState<string | null>(null);
+  const [imageryVisible, setImageryVisible] = useState(false);
   const [trips, setTrips] = useState<TripRecord[]>([]);
   const [markers, setMarkers] = useState<ProjectedMarker[]>([]);
   const [routeScreen, setRouteScreen] = useState<ScreenPoint[]>([]);
@@ -604,6 +608,10 @@ export function App({
     [],
   );
 
+  const handleImagery = useCallback((visible: boolean) => {
+    setImageryVisible(visible);
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     void fetch("/api/trips", { cache: "no-store" }).then(async (response) => {
@@ -626,6 +634,39 @@ export function App({
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (role !== "admin") {
+      setSatellitePreview(false);
+      setSatelliteKey(null);
+      setImageryVisible(false);
+      return;
+    }
+    const requested = new URLSearchParams(window.location.search).get("satellite") === "1";
+    if (requested) setSatellitePreview(true);
+  }, [role]);
+
+  useEffect(() => {
+    if (role !== "admin" || !satellitePreview) {
+      setSatelliteKey(null);
+      return;
+    }
+    let cancelled = false;
+    void fetch("/api/satellite-key", { cache: "no-store" }).then(async (response) => {
+      if (!response.ok) {
+        if (!cancelled) {
+          setSatelliteKey(null);
+          setSatellitePreview(false);
+        }
+        return;
+      }
+      const data = (await response.json()) as { key?: string };
+      if (!cancelled) setSatelliteKey(data.key ?? null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [role, satellitePreview]);
 
   const trip = trips[0] ?? null;
   const countryAnchors = useMemo<CountryLabelAnchor[]>(() => {
@@ -768,9 +809,12 @@ export function App({
           autoRotate={autoRotate}
           resetToken={resetToken}
           trip={overlay}
+          satelliteEnabled={role === "admin" && satellitePreview && Boolean(satelliteKey)}
+          satelliteKey={role === "admin" ? satelliteKey : null}
           onReady={handleReady}
           onError={handleError}
           onMarkers={handleMarkers}
+          onImagery={handleImagery}
         />
         <div className="flag-layer">
           <svg className="flag-leaders" aria-hidden="true">
@@ -920,6 +964,16 @@ export function App({
           {autoRotate ? "Auto-Rotate On" : "Auto-Rotate"}
         </button>
         {role === "admin" ? (
+          <button
+            type="button"
+            className={`control-button${satellitePreview ? " is-active" : ""}`}
+            aria-pressed={satellitePreview}
+            onClick={() => setSatellitePreview((value) => !value)}
+          >
+            Satellite Preview
+          </button>
+        ) : null}
+        {role === "admin" ? (
           <a className="control-button" href="/admin">
             Admin
           </a>
@@ -933,6 +987,12 @@ export function App({
       {username ? <p className="session-user">{username}</p> : null}
 
       <p className="interaction-hint">Drag to rotate · Scroll or pinch to zoom</p>
+      <p className="map-attribution">
+        © OpenStreetMap contributors
+        {imageryVisible
+          ? " · Powered by Esri | Esri, Vantor, Earthstar Geographics, and the GIS User Community"
+          : ""}
+      </p>
       {trip?.footnote ? <p className="trip-footnote">{trip.footnote}</p> : null}
 
       {openStop ? (

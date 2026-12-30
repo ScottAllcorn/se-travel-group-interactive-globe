@@ -17,6 +17,7 @@ npx wrangler d1 execute se-travel-group-globe --remote --file sql/seed-sample-da
 printf '%s' "$GLOBE_DEMO_PASSWORD" | npx wrangler secret put GLOBE_DEMO_PASSWORD
 printf '%s' "$GLOBE_SCOTT_PASSWORD" | npx wrangler secret put GLOBE_SCOTT_PASSWORD
 printf '%s' "$GLOBE_ERIEN_PASSWORD" | npx wrangler secret put GLOBE_ERIEN_PASSWORD
+npx wrangler secret put ESRI_API_KEY
 npx wrangler deploy
 ```
 
@@ -55,4 +56,10 @@ npx wrangler d1 execute se-travel-group-globe --local --file sql/seed-sample-dan
 npx wrangler dev --local --ip 127.0.0.1 --port 8787
 ```
 
-Local secrets belong in `.dev.vars`, which is gitignored.
+Local secrets belong in `.dev.vars`, which is gitignored. For a local satellite preview, add `ESRI_API_KEY` to that file. The Esri key is referrer-locked to `https://interactive-globe.setravelgroup.workers.dev` and `http://localhost:8787`. Only a signed-in admin can read it, through `/api/satellite-key`. Customers never receive the key.
+
+After deploying a route update, re-run the sample seed so the live Demo Client trip picks up the new Danube coordinates:
+
+```bash
+npx wrangler d1 execute se-travel-group-globe --remote --file sql/seed-sample-danube.sql
+```
