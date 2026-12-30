@@ -2,7 +2,9 @@ import * as THREE from "three";
 import { lonLatToVector3 } from "./geo";
 
 const TILE_PROXY = "/api/tiles/imagery";
-const IMAGERY_RADIUS = 1.0012;
+// Sit just under the cruise route. A lower shell shifts the river away from the
+// route once the camera is close and the view is off the screen center.
+const IMAGERY_RADIUS = 1.00235;
 const MAX_CONCURRENT = 4;
 const MAX_TILES = 36;
 const MIN_ZOOM = 4;
@@ -36,20 +38,6 @@ function latToTileY(lat: number, zoom: number): number {
   const rad = THREE.MathUtils.degToRad(clamped);
   const y = ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * n;
   return Math.min(n - 1, Math.max(0, Math.floor(y)));
-}
-
-function tileLonLatBounds(z: number, x: number, y: number): {
-  west: number;
-  east: number;
-  north: number;
-  south: number;
-} {
-  const n = 2 ** z;
-  const west = (x / n) * 360 - 180;
-  const east = ((x + 1) / n) * 360 - 180;
-  const north = mercatorYToLat(y / n);
-  const south = mercatorYToLat((y + 1) / n);
-  return { west, east, north, south };
 }
 
 function mercatorYToLat(y: number): number {
@@ -140,35 +128,34 @@ function chooseZoom(spanKm: number, widthPx: number, lat: number): number {
 }
 
 function buildTileMesh(z: number, x: number, y: number, material: THREE.Material): THREE.Mesh {
-  const bounds = tileLonLatBounds(z, x, y);
-  const lonPad = (bounds.east - bounds.west) * TILE_OVERLAP;
-  const latPad = (bounds.north - bounds.south) * TILE_OVERLAP;
-  const west = bounds.west - lonPad;
-  const east = bounds.east + lonPad;
-  const north = bounds.north + latPad;
-  const south = bounds.south - latPad;
-  const divisions = 6;
+  const n = 2 ** z;
+  // Tile edges are linear in Web Mercator. Latitude has to come back through
+  // the inverse Mercator, otherwise a large low-zoom tile slides off the river.
+  const mercWest = x / n;
+  const mercEast = (x + 1) / n;
+  const mercNorth = y / n;
+  const mercSouth = (y + 1) / n;
+  const mercPadX = (mercEast - mercWest) * TILE_OVERLAP;
+  const mercPadY = (mercSouth - mercNorth) * TILE_OVERLAP;
+  const westMerc = mercWest - mercPadX;
+  const eastMerc = mercEast + mercPadX;
+  const northMerc = mercNorth - mercPadY;
+  const southMerc = mercSouth + mercPadY;
+  const divisions = z <= 7 ? 16 : z <= 10 ? 12 : 8;
   const inset = 0.5 / TILE_PIXELS;
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
   for (let row = 0; row <= divisions; row += 1) {
-    const v = row / divisions;
-    const lat = north + (south - north) * v;
+    const mercY = northMerc + (southMerc - northMerc) * (row / divisions);
+    const lat = mercatorYToLat(mercY);
     for (let col = 0; col <= divisions; col += 1) {
-      const lon = west + (east - west) * (col / divisions);
+      const mercX = westMerc + (eastMerc - westMerc) * (col / divisions);
+      const lon = mercX * 360 - 180;
       const point = lonLatToVector3(lon, lat, IMAGERY_RADIUS);
       positions.push(point.x, point.y, point.z);
-      const u = THREE.MathUtils.clamp(
-        (lon - bounds.west) / (bounds.east - bounds.west || 1),
-        0,
-        1,
-      );
-      const vTex = THREE.MathUtils.clamp(
-        (bounds.north - lat) / (bounds.north - bounds.south || 1),
-        0,
-        1,
-      );
+      const u = THREE.MathUtils.clamp((mercX - mercWest) / (mercEast - mercWest || 1), 0, 1);
+      const vTex = THREE.MathUtils.clamp((mercY - mercNorth) / (mercSouth - mercNorth || 1), 0, 1);
       // Half-texel inset keeps linear filtering on this tile's edge texels.
       uvs.push(inset + u * (1 - 2 * inset), inset + (1 - vTex) * (1 - 2 * inset));
     }

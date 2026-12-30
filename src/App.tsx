@@ -574,6 +574,35 @@ function chromeObstacles(stageLeft: number, stageTop: number): Rect[] {
   return obstacles;
 }
 
+function stopIdForFlagTap(clientX: number, clientY: number): string | null {
+  const buttons = [...document.querySelectorAll<HTMLButtonElement>(".flag-pin-button")];
+  let best: { id: string; distance: number } | null = null;
+  for (const button of buttons) {
+    const cloth = button.querySelector(".flag-cloth")?.getBoundingClientRect();
+    const pole = button.querySelector(".flag-pole")?.getBoundingClientRect();
+    const id = button.dataset.stopId;
+    if (!cloth || !pole || !id || cloth.width < 1 || pole.height < 1) continue;
+    const clothPad = 5;
+    const onCloth =
+      clientX >= cloth.left - clothPad &&
+      clientX <= cloth.right + clothPad &&
+      clientY >= cloth.top - clothPad &&
+      clientY <= cloth.bottom + clothPad;
+    const onPole =
+      clientX >= pole.left - 6 &&
+      clientX <= pole.right + 6 &&
+      clientY >= pole.top - 2 &&
+      clientY <= pole.bottom + 4;
+    if (!onCloth && !onPole) continue;
+    const distance = Math.hypot(
+      clientX - (cloth.left + cloth.width / 2),
+      clientY - (cloth.top + cloth.height / 2),
+    );
+    if (!best || distance < best.distance) best = { id, distance };
+  }
+  return best?.id ?? null;
+}
+
 function hitsChrome(rect: Rect, obstacles: Rect[]): boolean {
   return obstacles.some((obstacle) => overlapArea(rect, obstacle) > 0);
 }
@@ -1039,6 +1068,7 @@ export function App({
   const [openStopId, setOpenStopId] = useState<string | null>(null);
   const [stageSize, setStageSize] = useState({ width: 1440, height: 900 });
   const labelNodes = useRef(new Map<string, HTMLButtonElement>());
+  const flagTapRef = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
 
   const handleReady = useCallback(() => {
     setReady(true);
@@ -1333,7 +1363,46 @@ export function App({
       className="app-shell"
       data-app-ready={ready && markers.some((marker) => marker.visible) ? "true" : "false"}
     >
-      <div className="globe-stage">
+      <div
+        className="globe-stage"
+        onPointerDown={(event) => {
+          flagTapRef.current = {
+            id: event.pointerId,
+            x: event.clientX,
+            y: event.clientY,
+            moved: false,
+          };
+        }}
+        onPointerMove={(event) => {
+          const start = flagTapRef.current;
+          if (!start || start.id !== event.pointerId || start.moved) return;
+          if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 6) start.moved = true;
+        }}
+        onPointerUp={(event) => {
+          const start = flagTapRef.current;
+          flagTapRef.current = start ? { ...start, id: -1 } : null;
+          if (!start || start.id !== event.pointerId || start.moved) return;
+          if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 6) return;
+          const target = event.target as HTMLElement;
+          if (target.closest(".flag-label-button, .stop-sheet, a, select, input, label")) return;
+          if (target.closest("button") && !target.closest(".flag-pin-button")) return;
+          const stopId = stopIdForFlagTap(event.clientX, event.clientY);
+          if (stopId) setOpenStopId(stopId);
+        }}
+        onClickCapture={(event) => {
+          const start = flagTapRef.current;
+          flagTapRef.current = null;
+          if (start?.moved) return;
+          const target = event.target as HTMLElement;
+          if (target.closest(".flag-label-button, .stop-sheet, a, select, input, label")) return;
+          if (target.closest("button") && !target.closest(".flag-pin-button")) return;
+          const stopId = stopIdForFlagTap(event.clientX, event.clientY);
+          if (!stopId) return;
+          event.preventDefault();
+          event.stopPropagation();
+          setOpenStopId(stopId);
+        }}
+      >
         <GlobeCanvas
           autoRotate={autoRotate}
           resetToken={resetToken}

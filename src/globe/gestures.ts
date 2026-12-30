@@ -6,9 +6,13 @@ const GLOBE_RADIUS = 1;
 const WHEEL_NOTCH_PX = 100;
 const WHEEL_LINE_PX = 16;
 const ZOOM_EASE_MS = 160;
-const FAR_NOTCH_FRACTION = 0.15;
-const CLOSE_NOTCH_FRACTION = 0.05;
-const FAR_ALTITUDE = 1;
+const FAR_NOTCH_DROP = 0.252;
+const CRUISE_NOTCH_DROP = 0.122;
+const CRUISE_END_DROP = 0.116;
+const CLOSE_NOTCH_DROP = 0.05;
+const OVERVIEW_ALTITUDE = 0.087;
+const CRUISE_ALTITUDE = 0.068;
+const FULL_IMAGERY_ALTITUDE = 0.0195;
 const FAR_PINCH_EXPONENT = 1;
 const CLOSE_PINCH_EXPONENT = 0.42;
 const MAX_SPEED_PX_MS = 1.6;
@@ -326,8 +330,8 @@ export class GlobeGestures {
     const minAltitude = Math.max(this.host.minDistance() - GLOBE_RADIUS, 1e-4);
     const maxAltitude = Math.max(this.host.maxDistance() - GLOBE_RADIUS, minAltitude);
     const altitude = altitudeOf(baseDistance);
-    const fraction = notchFraction(altitude, minAltitude);
-    const nextAltitude = altitude * Math.exp(fraction * (pixels / WHEEL_NOTCH_PX));
+    const drop = notchDrop(altitude, minAltitude);
+    const nextAltitude = altitude * Math.pow(1 - drop, -pixels / WHEEL_NOTCH_PX);
     const limited = softLimitAltitude(altitude, nextAltitude, minAltitude, maxAltitude);
     this.zoomFromDistance = current;
     this.zoomTargetDistance = GLOBE_RADIUS + limited;
@@ -486,21 +490,28 @@ function altitudeOf(distance: number): number {
   return Math.max(distance - GLOBE_RADIUS, 1e-4);
 }
 
-function zoomTaper(altitude: number, minAltitude: number): number {
-  const close = Math.max(minAltitude, 1e-4);
-  const far = Math.max(FAR_ALTITUDE, close * 4);
-  const t = Math.log(Math.max(altitude, close) / close) / Math.log(far / close);
-  return Math.min(1, Math.max(0, t));
-}
-
-function notchFraction(altitude: number, minAltitude: number): number {
-  const t = zoomTaper(altitude, minAltitude);
-  return CLOSE_NOTCH_FRACTION + (FAR_NOTCH_FRACTION - CLOSE_NOTCH_FRACTION) * t;
+function notchDrop(altitude: number, minAltitude: number): number {
+  const closeAlt = Math.max(minAltitude, 1e-4);
+  if (altitude >= OVERVIEW_ALTITUDE) return FAR_NOTCH_DROP;
+  if (altitude >= CRUISE_ALTITUDE) {
+    const t = (altitude - CRUISE_ALTITUDE) / (OVERVIEW_ALTITUDE - CRUISE_ALTITUDE);
+    return CRUISE_NOTCH_DROP + (FAR_NOTCH_DROP - CRUISE_NOTCH_DROP) * t;
+  }
+  if (altitude >= FULL_IMAGERY_ALTITUDE) {
+    const t = (altitude - FULL_IMAGERY_ALTITUDE) / (CRUISE_ALTITUDE - FULL_IMAGERY_ALTITUDE);
+    return CRUISE_END_DROP + (CRUISE_NOTCH_DROP - CRUISE_END_DROP) * t;
+  }
+  const span = Math.max(FULL_IMAGERY_ALTITUDE - closeAlt, 1e-4);
+  const t = Math.min(1, Math.max(0, (altitude - closeAlt) / span));
+  return CLOSE_NOTCH_DROP + (CRUISE_END_DROP - CLOSE_NOTCH_DROP) * t;
 }
 
 function pinchExponent(altitude: number, minAltitude: number): number {
-  const t = zoomTaper(altitude, minAltitude);
-  return CLOSE_PINCH_EXPONENT + (FAR_PINCH_EXPONENT - CLOSE_PINCH_EXPONENT) * t;
+  const close = Math.max(minAltitude, 1e-4);
+  const far = Math.max(1, close * 4);
+  const t = Math.log(Math.max(altitude, close) / close) / Math.log(far / close);
+  const tapered = Math.min(1, Math.max(0, t));
+  return CLOSE_PINCH_EXPONENT + (FAR_PINCH_EXPONENT - CLOSE_PINCH_EXPONENT) * tapered;
 }
 
 function softLimitAltitude(

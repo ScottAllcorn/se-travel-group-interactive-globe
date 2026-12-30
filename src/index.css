@@ -373,12 +373,14 @@ button {
   padding: 0;
   transform: translate(-50%, -100%);
   z-index: 4;
+  pointer-events: none;
 }
 
 .flag-pin-button.is-scenic {
   width: 24px;
   height: 46px;
   z-index: 5;
+  pointer-events: none;
 }
 
 .flag-pole {
@@ -390,6 +392,7 @@ button {
   background: #f3a84f;
   transform: translateX(-50%);
   box-shadow: 0 0 0 0.5px rgba(8, 8, 8, 0.55);
+  pointer-events: auto;
 }
 
 .flag-cloth {
@@ -401,6 +404,7 @@ button {
   background: #f3a84f;
   clip-path: polygon(0 0, 100% 18%, 100% 82%, 0 100%);
   box-shadow: 0 0 0 1px rgba(8, 8, 8, 0.35);
+  pointer-events: auto;
 }
 
 .flag-pin-button.is-scenic .flag-pole {

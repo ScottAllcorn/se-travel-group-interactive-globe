@@ -141,7 +141,7 @@ if (point) {
     `desktop: overview notch span ${beforeSpan.toFixed(1)} -> ${afterSpan.toFixed(1)} km (${(spanDrop * 100).toFixed(1)}%)`,
   );
   if (!(beforeSpan > 600)) fail(`desktop: overview span was ${beforeSpan.toFixed(1)} km`);
-  if (!(spanDrop > 0.02) || spanDrop > 0.2) {
+  if (spanDrop < 0.2 || spanDrop > 0.25) {
     fail(`desktop: one overview notch changed span ${(spanDrop * 100).toFixed(1)}%`);
   }
   await resetView(page);
@@ -173,7 +173,7 @@ if (!point) {
   if (percents.length < 6) fail("desktop: not enough wheel notches to judge the zoom curve");
   for (const entry of percents) {
     if (!(entry.percent > 0)) fail(`desktop: wheel notch did not reduce altitude from ${entry.before}`);
-    if (entry.percent > 0.155) {
+    if (entry.percent > 0.26) {
       fail(`desktop: wheel notch changed altitude ${(entry.percent * 100).toFixed(1)}%`);
     }
   }
@@ -184,8 +184,8 @@ if (!point) {
       );
     }
   }
-  if (percents[0] && percents[0].before >= 0.9 && percents[0].percent < 0.1) {
-    fail(`desktop: far wheel notch only changed ${(percents[0].percent * 100).toFixed(1)}% of altitude`);
+  if (percents[0] && percents[0].before >= 0.08 && (percents[0].percent < 0.2 || percents[0].percent > 0.25)) {
+    fail(`desktop: far wheel notch changed ${(percents[0].percent * 100).toFixed(1)}% of altitude`);
   }
   const close = percents[percents.length - 1];
   if (close && close.after <= 0.03 && close.percent > 0.08) {
@@ -211,7 +211,7 @@ if (!point) {
   if (!(smallPercent > 0) || !(smallPercent < notchPercent * 0.35)) {
     fail("desktop: small trackpad delta was not a small proportional zoom");
   }
-  if (smallPercent > 0.03) {
+  if (smallPercent > 0.05) {
     fail(`desktop: 10px trackpad delta changed altitude ${(smallPercent * 100).toFixed(1)}%`);
   }
 
@@ -222,7 +222,7 @@ if (!point) {
   const afterLine = await altitude(page);
   const linePercent = (beforeLine - afterLine) / beforeLine;
   console.log(`desktop: line-mode notch changed altitude ${(linePercent * 100).toFixed(2)}%`);
-  if (!(linePercent > 0) || linePercent > 0.155) {
+  if (!(linePercent > 0) || linePercent > 0.16) {
     fail("desktop: line-mode wheel delta was not normalized");
   }
 
@@ -233,8 +233,30 @@ if (!point) {
   const afterPinchWheel = await altitude(page);
   const ctrlPercent = (beforePinchWheel - afterPinchWheel) / beforePinchWheel;
   console.log(`desktop: ctrlKey trackpad pinch changed altitude ${(ctrlPercent * 100).toFixed(2)}%`);
-  if (!(ctrlPercent > 0) || ctrlPercent > 0.04) {
+  if (!(ctrlPercent > 0) || ctrlPercent > 0.06) {
     fail("desktop: ctrlKey trackpad pinch was not a small proportional zoom");
+  }
+
+  await resetView(page);
+  point = await canvasPoint(page);
+  let fadeNotch = 0;
+  let fullNotch = 0;
+  for (let step = 1; step <= 16; step += 1) {
+    await wheelAt(page, point, -100);
+    const span = await page.evaluate(() => Number(document.querySelector("canvas").dataset.viewSpanKm || "0"));
+    if (!fadeNotch && span < 300) fadeNotch = step;
+    if (!fullNotch && span <= 150) {
+      fullNotch = step;
+      break;
+    }
+  }
+  console.log(`desktop: fade started on notch ${fadeNotch}, full imagery on notch ${fullNotch}`);
+  if (fadeNotch < 6 || fadeNotch > 8) {
+    fail(`desktop: satellite fade started on notch ${fadeNotch}`);
+  }
+  const extra = fullNotch - fadeNotch;
+  if (fullNotch === 0 || extra < 4 || extra > 6) {
+    fail(`desktop: full imagery took ${extra} notches after the fade started`);
   }
 }
 await desktop.close();

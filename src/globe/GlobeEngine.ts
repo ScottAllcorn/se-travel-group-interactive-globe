@@ -508,6 +508,11 @@ export class GlobeEngine {
   }
 
   async start(): Promise<void> {
+    // Draw the globe and mark it ready before the 50m outline download and
+    // line buffers. Those outlines arrive on a later frame.
+    this.addGraticule();
+    this.handlers.onReady?.();
+    this.animate();
     try {
       const response = await fetch("/geo/countries-50m.geojson");
       if (!response.ok) {
@@ -515,13 +520,13 @@ export class GlobeEngine {
       }
       const collection = (await response.json()) as CountryCollection;
       if (this.disposed) return;
-      this.addLinework(collection);
-      this.handlers.onReady?.();
-      this.animate();
+      requestAnimationFrame(() => {
+        if (!this.disposed) this.addCountryOutlines(collection);
+      });
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "The globe could not be drawn.";
-      this.handlers.onError?.(message);
+      if (!this.disposed) this.handlers.onError?.(message);
     }
   }
 
@@ -1040,7 +1045,7 @@ export class GlobeEngine {
     this.scene.add(atmosphere);
   }
 
-  private addLinework(collection: CountryCollection): void {
+  private addGraticule(): void {
     const graticule = new THREE.LineSegments(
       buildGraticuleGeometry(),
       new THREE.LineBasicMaterial({
@@ -1054,7 +1059,9 @@ export class GlobeEngine {
     graticule.renderOrder = 1;
     this.graticule = graticule;
     this.scene.add(graticule);
+  }
 
+  private addCountryOutlines(collection: CountryCollection): void {
     const outlineGeometry = buildCountryOutlineGeometry(collection);
     const countries = this.buildFatSegments(
       segmentPositionsFromGeometry(outlineGeometry),

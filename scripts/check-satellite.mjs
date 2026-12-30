@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createServer } from "node:net";
 import { chromium } from "playwright";
 
 const baseUrl = process.env.GLOBE_BASE_URL || "http://127.0.0.1:8787";
-const flagOffUrl = process.env.GLOBE_FLAG_OFF_URL || "http://127.0.0.1:8788";
 const TILE = "/api/tiles/imagery/4/5/8";
 
 function readSecret(name) {
@@ -25,8 +26,34 @@ async function login(base, username, password) {
     redirect: "manual",
   });
   const cookie = response.headers.get("set-cookie");
-  if (!cookie) throw new Error(`${username} login did not set a session cookie`);
+  if (!cookie) {
+    throw new Error(
+      `${username} login at ${base} did not set a session cookie (${response.status} ${response.headers.get("location") || ""})`,
+    );
+  }
   return cookie.split(";")[0];
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      server.close((error) => (error ? reject(error) : resolve(port)));
+    });
+    server.on("error", reject);
+  });
+}
+
+function run(command, args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { stdio: "inherit" });
+    child.on("exit", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`${command} ${args.join(" ")} exited ${code}`));
+    });
+  });
 }
 
 async function get(base, path, cookie) {
@@ -89,40 +116,58 @@ if (missingKey.status !== 404) fail("/api/satellite-key should return 404");
 const badTile = await get(baseUrl, "/api/tiles/imagery/20/0/0", scottCookie);
 if (badTile.status !== 400) fail("z above 19 should return 400");
 
-async function waitFor(url, timeoutMs = 30000) {
+async function waitForLogin(url, timeoutMs = 45000) {
   const start = Date.now();
+  let last = "";
   while (Date.now() - start < timeoutMs) {
     try {
-      const response = await fetch(`${url}/login`);
-      if (response.ok) return;
-    } catch {
-      // The override server is still starting.
+      const cookie = await login(url, "demo", readSecret("GLOBE_DEMO_PASSWORD"));
+      if (cookie) return;
+    } catch (error) {
+      last = error instanceof Error ? error.message : String(error);
     }
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    await new Promise((resolve) => setTimeout(resolve, 400));
   }
-  throw new Error(`flag-off server did not start at ${url}`);
+  throw new Error(`flag-off server did not create a login session at ${url}: ${last}`);
 }
 
 let flagOff = null;
-if (!process.env.GLOBE_FLAG_OFF_URL) {
+let flagOffUrl = process.env.GLOBE_FLAG_OFF_URL || "";
+if (!flagOffUrl) {
+  const port = await freePort();
+  const persist = mkdtempSync(join(tmpdir(), "globe-flag-off-"));
+  flagOffUrl = `http://127.0.0.1:${port}`;
+  await run("npx", [
+    "wrangler",
+    "d1",
+    "migrations",
+    "apply",
+    "se-travel-group-globe",
+    "--local",
+    "--persist-to",
+    persist,
+    "--force",
+  ]);
   flagOff = spawn(
     "npx",
     [
       "wrangler",
       "dev",
       "--local",
+      "--persist-to",
+      persist,
       "--ip",
       "127.0.0.1",
       "--port",
-      "8788",
+      String(port),
       "--var",
       "SATELLITE_FOR_CUSTOMERS:false",
     ],
-    { stdio: "ignore" },
+    { stdio: "inherit", detached: true },
   );
 }
 try {
-  await waitFor(flagOffUrl);
+  await waitForLogin(flagOffUrl);
   const offDemoCookie = await login(flagOffUrl, "demo", readSecret("GLOBE_DEMO_PASSWORD"));
   const offAdminCookie = await login(flagOffUrl, "scott", readSecret("GLOBE_SCOTT_PASSWORD"));
   const offDemoMe = await (await get(flagOffUrl, "/api/me", offDemoCookie)).json();
@@ -137,7 +182,13 @@ try {
   if (offAdminMe.satellite !== true) fail("admin should keep satellite when the customer flag is off");
   if (offAdminTile.status !== 200) fail("admin tile should return 200 when the customer flag is off");
 } finally {
-  if (flagOff) flagOff.kill("SIGTERM");
+  if (flagOff?.pid) {
+    try {
+      process.kill(-flagOff.pid, "SIGTERM");
+    } catch {
+      flagOff.kill("SIGTERM");
+    }
+  }
 }
 
 const browser = await chromium.launch({

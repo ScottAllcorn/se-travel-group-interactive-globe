@@ -122,17 +122,14 @@ for (const viewport of viewports) {
   await login(page);
 
   const tapTarget = await page.evaluate(() => {
-    const buttons = [...document.querySelectorAll(".flag-label-button, .flag-pin-button")];
-    for (const button of buttons) {
-      const rect = button.getBoundingClientRect();
-      const x = rect.left + rect.width / 2;
-      const y = rect.top + Math.min(rect.height / 2, 8);
-      const top = document.elementFromPoint(x, y);
-      if (top === button || button.contains(top)) {
-        return { x, y, label: button.getAttribute("aria-label") || button.textContent };
-      }
-    }
-    return null;
+    const button = document.querySelector(".flag-pin-button");
+    const cloth = button?.querySelector(".flag-cloth")?.getBoundingClientRect();
+    if (!button || !cloth) return null;
+    return {
+      x: cloth.left + cloth.width / 2,
+      y: cloth.top + cloth.height / 2,
+      label: button.getAttribute("aria-label") || button.textContent,
+    };
   });
   if (tapTarget) {
     if (viewport.touch) await page.touchscreen.tap(tapTarget.x, tapTarget.y);
