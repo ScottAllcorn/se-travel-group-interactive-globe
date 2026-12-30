@@ -11,7 +11,10 @@
     "test:country-candidates": "node --experimental-strip-types scripts/check-country-candidates.ts",
     "test:country-labels": "node scripts/check-country-labels.mjs",
     "test:gestures": "node scripts/check-globe-gestures.mjs",
-    "test:admin-preview": "node scripts/check-admin-preview.mjs"
+    "test:admin-preview": "node scripts/check-admin-preview.mjs",
+    "test:zoom": "node scripts/check-globe-zoom.mjs",
+    "test:satellite": "node scripts/check-satellite.mjs",
+    "test:firefox": "node scripts/check-firefox-smoke.mjs"
   },
   "dependencies": {
     "@fontsource/josefin-sans": "^5.2.8",

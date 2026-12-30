@@ -20,16 +20,32 @@ import { GlobeGestures, hitGlobeAt, projectWorld } from "./gestures";
 import { vectorToLonLat } from "./geo";
 
 // Natural Earth approaches Regensburg and Budapest stay offset from the OSM
-// centerline by up to about 0.19 deg, so the close-zoom clip has to cover that.
+// centerline by up to about 0.19 deg, so the clip has to cover that at every zoom.
 const CRUISE_RIVER_CLEAR_DEG = 0.22;
-const EXTENSION_RIVER_CLEAR_DEG = 0.03;
+// The OSM extensions stay the drawn river past each cruise end. Natural Earth
+// sits up to about 0.25 deg off those extensions, so a tight clip left a second
+// pale line beside the route at mid zoom.
+const EXTENSION_RIVER_CLEAR_DEG = 0.28;
+// Natural Earth boundaries follow the Danube within about 0.15 deg of the OSM
+// centerline. Left drawn, that border reads as a second pale river beside the route.
+const BORDER_COVER_CLEAR_DEG = 0.16;
+const CLIP_SAMPLE_DEG = 0.012;
 const CRUISE_END_MATCH_DEG = 0.002;
 
 function nearestLineDistance(lon: number, lat: number, line: LonLat[]): number {
   let min = Number.POSITIVE_INFINITY;
-  for (const point of line) {
-    const distance = Math.hypot(point[0] - lon, point[1] - lat);
+  for (let i = 0; i < line.length - 1; i += 1) {
+    const [lonA, latA] = line[i];
+    const [lonB, latB] = line[i + 1];
+    const dx = lonB - lonA;
+    const dy = latB - latA;
+    const lengthSq = dx * dx + dy * dy || 1e-15;
+    const t = Math.min(1, Math.max(0, ((lon - lonA) * dx + (lat - latA) * dy) / lengthSq));
+    const distance = Math.hypot(lon - (lonA + dx * t), lat - (latA + dy * t));
     if (distance < min) min = distance;
+  }
+  if (line.length === 1) {
+    return Math.hypot(line[0][0] - lon, line[0][1] - lat);
   }
   return min;
 }
@@ -38,13 +54,95 @@ function nearPoint(point: LonLat, target: LonLat): boolean {
   return Math.hypot(point[0] - target[0], point[1] - target[1]) <= CRUISE_END_MATCH_DEG;
 }
 
+function coverBounds(line: LonLat[]): [number, number, number, number] {
+  let minLon = Number.POSITIVE_INFINITY;
+  let minLat = Number.POSITIVE_INFINITY;
+  let maxLon = Number.NEGATIVE_INFINITY;
+  let maxLat = Number.NEGATIVE_INFINITY;
+  for (const point of line) {
+    if (point[0] < minLon) minLon = point[0];
+    if (point[1] < minLat) minLat = point[1];
+    if (point[0] > maxLon) maxLon = point[0];
+    if (point[1] > maxLat) maxLat = point[1];
+  }
+  return [minLon, minLat, maxLon, maxLat];
+}
+
+function nearCover(
+  lon: number,
+  lat: number,
+  covers: LonLat[][],
+  bounds: [number, number, number, number][],
+  clear: number,
+): boolean {
+  for (let i = 0; i < covers.length; i += 1) {
+    const [minLon, minLat, maxLon, maxLat] = bounds[i];
+    if (lon < minLon - clear || lon > maxLon + clear || lat < minLat - clear || lat > maxLat + clear) {
+      continue;
+    }
+    if (nearestLineDistance(lon, lat, covers[i]) <= clear) return true;
+  }
+  return false;
+}
+
+function clipPolylineAwayFromCover(
+  line: LonLat[],
+  covers: LonLat[][],
+  clear: number,
+): LonLat[][] {
+  if (line.length < 2 || covers.length === 0) return line.length >= 2 ? [line] : [];
+  const bounds = covers.map(coverBounds);
+  const pieces: LonLat[][] = [];
+  let current: LonLat[] = [];
+  const hidden = (lon: number, lat: number) => nearCover(lon, lat, covers, bounds, clear);
+  const flush = () => {
+    if (current.length >= 2) pieces.push(current);
+    current = [];
+  };
+
+  if (!hidden(line[0][0], line[0][1])) current.push(line[0]);
+  for (let i = 1; i < line.length; i += 1) {
+    const [lonA, latA] = line[i - 1];
+    const [lonB, latB] = line[i];
+    const span = Math.hypot(lonB - lonA, latB - latA);
+    const steps = Math.max(1, Math.ceil(span / CLIP_SAMPLE_DEG));
+    for (let step = 1; step <= steps; step += 1) {
+      const t = step / steps;
+      const lon = lonA + (lonB - lonA) * t;
+      const lat = latA + (latB - latA) * t;
+      if (hidden(lon, lat)) {
+        flush();
+        continue;
+      }
+      const point: LonLat = step === steps ? line[i] : [lon, lat];
+      const previous = current[current.length - 1];
+      if (!previous || previous[0] !== point[0] || previous[1] !== point[1]) current.push(point);
+    }
+  }
+  flush();
+  return pieces;
+}
+
+function danubeCoverLines(
+  rivers: LonLat[][],
+  extensions: { west: LonLat[]; south: LonLat[] } | undefined,
+): LonLat[][] {
+  if (rivers.length === 0) return [];
+  let cruise = rivers[0];
+  for (const line of rivers) {
+    if (line.length > cruise.length) cruise = line;
+  }
+  const covers = [cruise];
+  if (extensions?.west && extensions.west.length >= 2) covers.push(extensions.west);
+  if (extensions?.south && extensions.south.length >= 2) covers.push(extensions.south);
+  return covers;
+}
+
 function clipRiverAwayFromCruise(
   line: LonLat[],
   cruise: LonLat[],
   extensions: LonLat[][],
 ): LonLat[][] {
-  const pieces: LonLat[][] = [];
-  let current: LonLat[] = [];
   const cruiseStart = cruise[0];
   const cruiseEnd = cruise[cruise.length - 1];
   const continuation = nearPoint(line[0], cruiseStart) ||
@@ -66,36 +164,32 @@ function clipRiverAwayFromCruise(
     return best;
   };
 
-  const hidden = (point: LonLat) => {
-    if (nearestLineDistance(point[0], point[1], cruise) <= CRUISE_RIVER_CLEAR_DEG) return true;
-    if (!continuation) return false;
-    return extensions.some(
-      (extension) => nearestLineDistance(point[0], point[1], extension) <= EXTENSION_RIVER_CLEAR_DEG,
-    );
-  };
+  // Hide Natural Earth wherever the OSM cruise or either OSM extension covers it,
+  // including rivers that only run beside an extension.
+  const pieces = clipPolylineAwayFromCover(
+    line,
+    [cruise, ...extensions],
+    Math.max(CRUISE_RIVER_CLEAR_DEG, EXTENSION_RIVER_CLEAR_DEG),
+  );
+  if (!continuation) return pieces;
 
-  const finishPiece = (piece: LonLat[], attach: boolean) => {
-    if (attach && piece.length > 0) {
-      const join = joinFor(piece[piece.length - 1]);
-      if (join && !nearPoint(piece[piece.length - 1], join)) piece.push(join);
-    }
-    if (piece.length >= 2) pieces.push(piece);
-  };
+  const covers = [cruise, ...extensions];
+  const bounds = covers.map(coverBounds);
+  const cut = (point: LonLat) =>
+    nearCover(point[0], point[1], covers, bounds, EXTENSION_RIVER_CLEAR_DEG + CLIP_SAMPLE_DEG);
 
-  for (const point of line) {
-    if (hidden(point)) {
-      if (current.length > 0) finishPiece(current, continuation);
-      current = [];
-      continue;
+  return pieces.map((piece) => {
+    const next = piece.slice();
+    if (cut(next[0])) {
+      const join = joinFor(next[0]);
+      if (join && !nearPoint(next[0], join)) next.unshift(join);
     }
-    if (current.length === 0 && continuation) {
-      const join = joinFor(point);
-      if (join) current.push(join);
+    if (cut(next[next.length - 1])) {
+      const join = joinFor(next[next.length - 1]);
+      if (join && !nearPoint(next[next.length - 1], join)) next.push(join);
     }
-    current.push(point);
-  }
-  if (current.length > 0) finishPiece(current, false);
-  return pieces;
+    return next;
+  });
 }
 
 function cruiseRiverOverlay(
@@ -163,7 +257,7 @@ function densifyOnSphere(
     lonLatToVector3(lonA, latA, radius, scratchA);
     lonLatToVector3(lonB, latB, radius, scratchB);
     const angle = scratchA.angleTo(scratchB);
-    const steps = Math.max(1, Math.ceil(angle / 0.004));
+    const steps = Number.isFinite(angle) ? Math.min(64, Math.max(1, Math.ceil(angle / 0.004))) : 1;
     for (let step = 0; step < steps; step += 1) {
       const t = step / steps;
       points.push(scratchA.clone().lerp(scratchB, t).normalize().multiplyScalar(radius));
@@ -192,10 +286,13 @@ function splitScreenDashSegments(
     const startScreen = screen[i];
     const endScreen = screen[i + 1];
     const segmentLength = Math.hypot(endScreen.x - startScreen.x, endScreen.y - startScreen.y);
-    if (segmentLength <= 1e-4) continue;
+    if (!Number.isFinite(segmentLength) || segmentLength <= 1e-4) continue;
     let traveled = 0;
-    while (traveled < segmentLength - 1e-6) {
+    let guard = 0;
+    while (traveled < segmentLength - 1e-6 && guard < 4000) {
+      guard += 1;
       const step = Math.min(remaining, segmentLength - traveled);
+      if (!(step > 0)) break;
       const next = points[i].clone().lerp(points[i + 1], (traveled + step) / segmentLength);
       if (drawing) current.push(next);
       traveled += step;
@@ -338,6 +435,7 @@ export class GlobeEngine {
   readonly imageryLayer = new THREE.Group();
   private readonly satellite = new SatelliteLayer();
   private imageryVisible = false;
+  private detailArmed = false;
   private readonly projected = new THREE.Vector3();
   private readonly world = new THREE.Vector3();
 
@@ -359,7 +457,7 @@ export class GlobeEngine {
       powerPreference: "high-performance",
     });
     this.renderer.setClearColor(0x080808, 1);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 3));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.satellite.setAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
 
@@ -427,10 +525,9 @@ export class GlobeEngine {
     }
   }
 
-  setSatellitePreview(enabled: boolean, key: string | null): void {
-    this.satellite.setKey(enabled ? key : null);
-    this.satellite.setEnabled(enabled && Boolean(key));
-    if (!enabled || !key) this.setImageryVisible(false);
+  setSatellitePreview(enabled: boolean): void {
+    this.satellite.setEnabled(enabled);
+    if (!enabled) this.setImageryVisible(false);
   }
 
   setAutoRotate(enabled: boolean): void {
@@ -626,6 +723,7 @@ export class GlobeEngine {
         screen.push(projected);
       }
       if (visiblePoints.length < 2) continue;
+      if (this.scenicLines.length > 1200) break;
       const cover = this.buildFatLineFromPoints(
         visiblePoints,
         0x080808,
@@ -701,8 +799,10 @@ export class GlobeEngine {
     dashed = false,
     buttCaps = false,
   ): Line2 {
+    const safePoints =
+      points.length >= 2 ? points : [new THREE.Vector3(), new THREE.Vector3(0, 0, 0.0001)];
     const geometry = new LineGeometry();
-    geometry.setFromPoints(points);
+    geometry.setFromPoints(safePoints);
     const material = new LineMaterial({
       color,
       linewidth,
@@ -1006,7 +1106,7 @@ export class GlobeEngine {
     renderOrder: number,
   ): LineSegments2 {
     const geometry = new LineSegmentsGeometry();
-    geometry.setPositions(positions);
+    geometry.setPositions(positions.length >= 6 ? positions : [0, 0, 0, 0, 0, 0.0001]);
     const material = new LineMaterial({
       color,
       linewidth,
@@ -1053,7 +1153,7 @@ export class GlobeEngine {
     this.canvas.dataset.satelliteTiles = String(this.satellite.tilesLoaded);
     this.canvas.dataset.satelliteRequested = String(this.satellite.tilesRequested);
     this.canvas.dataset.viewSpanKm = viewSpanKm(this.camera).toFixed(1);
-    this.setImageryVisible(opacity > 0.2);
+    this.setImageryVisible(opacity > 0.01);
   }
 
   private setImageryVisible(visible: boolean): void {
@@ -1080,8 +1180,12 @@ export class GlobeEngine {
       if (this.disposed) return;
       const layer = new THREE.Group();
       layer.name = "globe-detail";
+      const cover = danubeCoverLines(tile.rivers, tile.riverExtensions);
+      const outlineLines = [...tile.coastlines, ...tile.borders].flatMap((line) =>
+        clipPolylineAwayFromCover(line, cover, BORDER_COVER_CLEAR_DEG),
+      );
       const borders = this.buildFatSegments(
-        densifyPolylinePositions([...tile.coastlines, ...tile.borders], OUTLINE_RADIUS),
+        densifyPolylinePositions(outlineLines, OUTLINE_RADIUS),
         0xf4f1ea,
         OUTLINE_WIDTH,
         0.86,
@@ -1187,7 +1291,9 @@ export class GlobeEngine {
     this.gestures.update(performance.now());
     this.controls.update();
     this.updateRouteStyle();
-    this.updateLevelOfDetail();
+    // Let the first frame paint before the 10m tile and its line buffers load.
+    if (this.detailArmed) this.updateLevelOfDetail();
+    else this.detailArmed = true;
     const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
     this.satellite.update(this.camera, (this.canvas.clientWidth || 1) * pixelRatio);
     this.applyImageryStyle();

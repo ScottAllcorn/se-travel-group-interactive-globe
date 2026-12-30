@@ -1,8 +1,16 @@
 import * as THREE from "three";
 
 const TAP_PX = 6;
-const MAX_PINCH_STEP = 0.14;
 const VELOCITY_WINDOW_MS = 90;
+const GLOBE_RADIUS = 1;
+const WHEEL_NOTCH_PX = 100;
+const WHEEL_LINE_PX = 16;
+const ZOOM_EASE_MS = 160;
+const FAR_NOTCH_FRACTION = 0.15;
+const CLOSE_NOTCH_FRACTION = 0.05;
+const FAR_ALTITUDE = 1;
+const FAR_PINCH_EXPONENT = 1;
+const CLOSE_PINCH_EXPONENT = 0.42;
 const MAX_SPEED_PX_MS = 1.6;
 const INERTIA_DECAY_MS = 110;
 const INERTIA_STOP_PX_MS = 0.015;
@@ -77,6 +85,7 @@ export function projectWorld(
 
 export class GlobeGestures {
   private readonly host: GestureHost;
+  private readonly eventRoot: HTMLElement;
   private readonly pointers = new Map<number, ActivePointer>();
   private readonly samples: PointerSample[] = [];
   private mode: "idle" | "pending" | "drag" | "pinch" = "idle";
@@ -84,10 +93,15 @@ export class GlobeGestures {
   private startX = 0;
   private startY = 0;
   private pinchDistance = 0;
-  private pinchCameraDistance = 0;
-  private pinchTarget: number | null = null;
+  private pinchAltitude = 0;
+  private pinchExponent = FAR_PINCH_EXPONENT;
   private pinchMid: { x: number; y: number } | null = null;
   private pinchGrab: THREE.Vector3 | null = null;
+  private zoomTargetDistance: number | null = null;
+  private zoomFromDistance = 0;
+  private zoomStartedAt = 0;
+  private zoomGrab: THREE.Vector3 | null = null;
+  private zoomAnchor: { x: number; y: number } | null = null;
   private inertiaX = 0;
   private inertiaY = 0;
   private inertiaGrab: THREE.Vector3 | null = null;
@@ -99,15 +113,20 @@ export class GlobeGestures {
   constructor(host: GestureHost) {
     this.host = host;
     const canvas = host.canvas;
+    // Flags and labels sit above the canvas, so wheel and pinch have to be
+    // heard on the stage. Clicks still land on the flag buttons.
+    this.eventRoot = canvas.parentElement ?? canvas;
     canvas.style.touchAction = "none";
-    canvas.addEventListener("pointerdown", this.onPointerDown);
-    canvas.addEventListener("pointermove", this.onPointerMove);
-    canvas.addEventListener("pointerup", this.onPointerUp);
-    canvas.addEventListener("pointercancel", this.onPointerUp);
-    canvas.addEventListener("wheel", this.onWheel, { passive: false });
-    canvas.addEventListener("touchstart", this.preventTouch, { passive: false });
-    canvas.addEventListener("touchmove", this.preventTouch, { passive: false });
-    canvas.addEventListener("contextmenu", this.preventTouch);
+    this.eventRoot.style.touchAction = "none";
+    this.eventRoot.addEventListener("pointerdown", this.onPointerDown);
+    this.eventRoot.addEventListener("pointermove", this.onPointerMove);
+    this.eventRoot.addEventListener("pointerup", this.onPointerUp);
+    this.eventRoot.addEventListener("pointercancel", this.onPointerUp);
+    this.eventRoot.addEventListener("click", this.onClickCapture, true);
+    this.eventRoot.addEventListener("wheel", this.onWheel, { passive: false });
+    this.eventRoot.addEventListener("touchstart", this.preventTouch, { passive: false });
+    this.eventRoot.addEventListener("touchmove", this.preventTouch, { passive: false });
+    this.eventRoot.addEventListener("contextmenu", this.preventTouch);
   }
 
   get busy(): boolean {
@@ -125,18 +144,12 @@ export class GlobeGestures {
   }
 
   update(now: number): void {
-    if (this.pinchTarget != null) {
-      this.easePinch();
-      if (this.mode === "pinch" && this.pinchGrab && this.pinchMid) {
-        this.alignGrab(this.pinchGrab, this.pinchMid.x, this.pinchMid.y);
-      }
-      if (
-        this.mode !== "pinch" &&
-        Math.abs(this.host.camera.position.length() - this.pinchTarget) < 0.0004
-      ) {
-        this.pinchTarget = null;
-        this.pinchMid = null;
-      }
+    this.easeWheelZoom(now);
+    if (this.mode === "pinch" && this.pinchGrab && this.pinchMid) {
+      this.alignGrab(this.pinchGrab, this.pinchMid.x, this.pinchMid.y);
+    }
+    if (this.mode !== "pinch") {
+      this.pinchMid = null;
     }
     if (!this.inertiaActive || this.mode !== "idle") return;
     const dt = Math.min(32, Math.max(0, now - this.lastInertiaAt));
@@ -152,30 +165,76 @@ export class GlobeGestures {
   }
 
   dispose(): void {
-    const canvas = this.host.canvas;
-    canvas.removeEventListener("pointerdown", this.onPointerDown);
-    canvas.removeEventListener("pointermove", this.onPointerMove);
-    canvas.removeEventListener("pointerup", this.onPointerUp);
-    canvas.removeEventListener("pointercancel", this.onPointerUp);
-    canvas.removeEventListener("wheel", this.onWheel);
-    canvas.removeEventListener("touchstart", this.preventTouch);
-    canvas.removeEventListener("touchmove", this.preventTouch);
-    canvas.removeEventListener("contextmenu", this.preventTouch);
+    const root = this.eventRoot;
+    root.removeEventListener("pointerdown", this.onPointerDown);
+    root.removeEventListener("pointermove", this.onPointerMove);
+    root.removeEventListener("pointerup", this.onPointerUp);
+    root.removeEventListener("pointercancel", this.onPointerUp);
+    root.removeEventListener("click", this.onClickCapture, true);
+    root.removeEventListener("wheel", this.onWheel);
+    root.removeEventListener("touchstart", this.preventTouch);
+    root.removeEventListener("touchmove", this.preventTouch);
+    root.removeEventListener("contextmenu", this.preventTouch);
     this.pointers.clear();
     this.stopInertia();
+    this.stopZoomEase();
+  }
+
+  private stopZoomEase(): void {
+    this.zoomTargetDistance = null;
+    this.zoomGrab = null;
+    this.zoomAnchor = null;
+  }
+
+  private easeWheelZoom(now: number): void {
+    if (this.zoomTargetDistance == null) return;
+    const elapsed = Math.max(0, now - this.zoomStartedAt);
+    const t = Math.min(1, elapsed / ZOOM_EASE_MS);
+    const eased = t * t * (3 - 2 * t);
+    const fromAltitude = altitudeOf(this.zoomFromDistance);
+    const toAltitude = altitudeOf(this.zoomTargetDistance);
+    const altitude = Math.exp(
+      Math.log(fromAltitude) + (Math.log(toAltitude) - Math.log(fromAltitude)) * eased,
+    );
+    this.setDistance(GLOBE_RADIUS + altitude);
+    if (this.zoomGrab && this.zoomAnchor) {
+      this.alignGrab(this.zoomGrab, this.zoomAnchor.x, this.zoomAnchor.y);
+    }
+    this.host.onCameraChange();
+    if (t >= 1) this.stopZoomEase();
+  }
+
+  private onClickCapture = (event: MouseEvent): void => {
+    if (!this.moved) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.moved = false;
+  };
+
+  private capturePointer(pointerId: number): void {
+    if (!this.eventRoot.hasPointerCapture(pointerId)) {
+      this.eventRoot.setPointerCapture(pointerId);
+    }
   }
 
   private preventTouch = (event: Event): void => {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest("button, a, select, input, label")) return;
     event.preventDefault();
   };
 
   private onPointerDown = (event: PointerEvent): void => {
     if (event.pointerType === "mouse" && event.button !== 0) return;
-    event.preventDefault();
+    const target = event.target as HTMLElement | null;
+    if (target?.closest("button, a, select, input, label")) {
+      // Let the flag or label receive the click. Drag and pinch still start
+      // here so a gesture that begins on Budapest keeps controlling the globe.
+    } else {
+      event.preventDefault();
+    }
     this.stopInertia();
-    this.pinchTarget = null;
     this.pinchMid = null;
-    this.host.canvas.setPointerCapture(event.pointerId);
+    this.stopZoomEase();
     this.pointers.set(event.pointerId, {
       id: event.pointerId,
       x: event.clientX,
@@ -203,11 +262,13 @@ export class GlobeGestures {
     pointer.x = event.clientX;
     pointer.y = event.clientY;
     if (this.pointers.size >= 2 || this.mode === "pinch") {
+      this.capturePointer(event.pointerId);
       this.updatePinch();
       return;
     }
     const travel = Math.hypot(event.clientX - this.startX, event.clientY - this.startY);
     if (this.mode === "pending" && travel < TAP_PX) return;
+    this.capturePointer(event.pointerId);
     this.mode = "drag";
     this.moved = true;
     this.alignGrab(this.grab, event.clientX, event.clientY);
@@ -220,8 +281,8 @@ export class GlobeGestures {
   private onPointerUp = (event: PointerEvent): void => {
     if (!this.pointers.has(event.pointerId)) return;
     this.pointers.delete(event.pointerId);
-    if (this.host.canvas.hasPointerCapture(event.pointerId)) {
-      this.host.canvas.releasePointerCapture(event.pointerId);
+    if (this.eventRoot.hasPointerCapture(event.pointerId)) {
+      this.eventRoot.releasePointerCapture(event.pointerId);
     }
     if (this.pointers.size >= 2) {
       this.beginPinch();
@@ -239,7 +300,6 @@ export class GlobeGestures {
       this.samples.length = 0;
       this.samples.push({ x: remaining.x, y: remaining.y, t: event.timeStamp });
       this.pinchGrab = null;
-      this.pinchTarget = null;
       this.pinchMid = null;
       return;
     }
@@ -259,12 +319,21 @@ export class GlobeGestures {
   private onWheel = (event: WheelEvent): void => {
     event.preventDefault();
     this.stopInertia();
-    this.pinchTarget = null;
-    const grab = this.pick(event.clientX, event.clientY);
-    const factor = Math.exp(event.deltaY * 0.0015);
-    this.setDistance(this.host.camera.position.length() * factor);
-    if (grab) this.alignGrab(grab, event.clientX, event.clientY);
-    this.host.onCameraChange();
+    const pixels = wheelDeltaPixels(event);
+    if (pixels === 0) return;
+    const current = this.host.camera.position.length();
+    const baseDistance = this.zoomTargetDistance ?? current;
+    const minAltitude = Math.max(this.host.minDistance() - GLOBE_RADIUS, 1e-4);
+    const maxAltitude = Math.max(this.host.maxDistance() - GLOBE_RADIUS, minAltitude);
+    const altitude = altitudeOf(baseDistance);
+    const fraction = notchFraction(altitude, minAltitude);
+    const nextAltitude = altitude * Math.exp(fraction * (pixels / WHEEL_NOTCH_PX));
+    const limited = softLimitAltitude(altitude, nextAltitude, minAltitude, maxAltitude);
+    this.zoomFromDistance = current;
+    this.zoomTargetDistance = GLOBE_RADIUS + limited;
+    this.zoomStartedAt = performance.now();
+    this.zoomGrab = this.pick(event.clientX, event.clientY);
+    this.zoomAnchor = { x: event.clientX, y: event.clientY };
   };
 
   private beginPinch(): void {
@@ -275,8 +344,10 @@ export class GlobeGestures {
     this.moved = true;
     this.stopInertia();
     this.pinchDistance = Math.max(1, distance(points[0], points[1]));
-    this.pinchCameraDistance = this.host.camera.position.length();
-    this.pinchTarget = this.pinchCameraDistance;
+    this.pinchAltitude = altitudeOf(this.host.camera.position.length());
+    const minAltitude = Math.max(this.host.minDistance() - GLOBE_RADIUS, 1e-4);
+    this.pinchExponent = pinchExponent(this.pinchAltitude, minAltitude);
+    this.stopZoomEase();
     this.pinchMid = mid;
     this.pinchGrab = this.pick(mid.x, mid.y);
     this.grab = null;
@@ -290,27 +361,14 @@ export class GlobeGestures {
     const mid = midpoint(points[0], points[1]);
     const fingerDistance = Math.max(1, distance(points[0], points[1]));
     this.pinchMid = mid;
-    this.pinchTarget = this.clampDistance(
-      this.pinchCameraDistance * (this.pinchDistance / fingerDistance),
-    );
-    this.easePinch();
+    const minAltitude = Math.max(this.host.minDistance() - GLOBE_RADIUS, 1e-4);
+    const maxAltitude = Math.max(this.host.maxDistance() - GLOBE_RADIUS, minAltitude);
+    const ratio = this.pinchDistance / fingerDistance;
+    const nextAltitude = this.pinchAltitude * Math.pow(ratio, this.pinchExponent);
+    const limited = softLimitAltitude(this.pinchAltitude, nextAltitude, minAltitude, maxAltitude);
+    this.setDistance(GLOBE_RADIUS + limited);
     if (this.pinchGrab) this.alignGrab(this.pinchGrab, mid.x, mid.y);
     this.host.onCameraChange();
-  }
-
-  private easePinch(): void {
-    if (this.pinchTarget == null) return;
-    const current = this.host.camera.position.length();
-    const min = current * (1 - MAX_PINCH_STEP);
-    const max = current * (1 + MAX_PINCH_STEP);
-    const next = Math.min(max, Math.max(min, this.pinchTarget));
-    if (Math.abs(next - current) < 1e-6) return;
-    this.setDistance(next);
-    this.host.onCameraChange();
-  }
-
-  private clampDistance(distance: number): number {
-    return Math.min(this.host.maxDistance(), Math.max(this.host.minDistance(), distance));
   }
 
   private beginInertia(now: number): void {
@@ -422,6 +480,56 @@ export class GlobeGestures {
     this.host.camera.updateMatrixWorld();
     return hitGlobeAt(this.host.camera, this.host.canvas, clientX, clientY);
   }
+}
+
+function altitudeOf(distance: number): number {
+  return Math.max(distance - GLOBE_RADIUS, 1e-4);
+}
+
+function zoomTaper(altitude: number, minAltitude: number): number {
+  const close = Math.max(minAltitude, 1e-4);
+  const far = Math.max(FAR_ALTITUDE, close * 4);
+  const t = Math.log(Math.max(altitude, close) / close) / Math.log(far / close);
+  return Math.min(1, Math.max(0, t));
+}
+
+function notchFraction(altitude: number, minAltitude: number): number {
+  const t = zoomTaper(altitude, minAltitude);
+  return CLOSE_NOTCH_FRACTION + (FAR_NOTCH_FRACTION - CLOSE_NOTCH_FRACTION) * t;
+}
+
+function pinchExponent(altitude: number, minAltitude: number): number {
+  const t = zoomTaper(altitude, minAltitude);
+  return CLOSE_PINCH_EXPONENT + (FAR_PINCH_EXPONENT - CLOSE_PINCH_EXPONENT) * t;
+}
+
+function softLimitAltitude(
+  current: number,
+  proposed: number,
+  minAltitude: number,
+  maxAltitude: number,
+): number {
+  if (proposed < current) {
+    const room = Math.max(current - minAltitude, 0);
+    if (room <= 1e-8) return minAltitude;
+    const wanted = current - proposed;
+    return current - room * (1 - Math.exp(-wanted / room));
+  }
+  if (proposed > current) {
+    const room = Math.max(maxAltitude - current, 0);
+    if (room <= 1e-8) return maxAltitude;
+    const wanted = proposed - current;
+    return current + room * (1 - Math.exp(-wanted / room));
+  }
+  return current;
+}
+
+function wheelDeltaPixels(event: WheelEvent): number {
+  if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) return event.deltaY * WHEEL_LINE_PX;
+  if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) {
+    return event.deltaY * (window.innerHeight || 800);
+  }
+  return event.deltaY;
 }
 
 function midpoint(a: ActivePointer, b: ActivePointer): { x: number; y: number } {

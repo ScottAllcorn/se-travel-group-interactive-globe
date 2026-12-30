@@ -59,12 +59,22 @@ async function canvasPoint(page) {
 }
 
 async function zoomClose(page, point) {
-  for (let step = 0; step < 18; step += 1) {
+  for (let step = 0; step < 48; step += 1) {
     const distance = await page.evaluate(() => document.querySelector("canvas").globeSurface.distance());
     if (distance <= 1.06) break;
-    await page.mouse.move(point.x, point.y);
-    await page.mouse.wheel(0, -420);
-    await page.waitForTimeout(40);
+    await page.evaluate(({ x, y }) => {
+      document.querySelector("canvas").dispatchEvent(
+        new WheelEvent("wheel", {
+          bubbles: true,
+          cancelable: true,
+          clientX: x,
+          clientY: y,
+          deltaY: -100,
+          deltaMode: 0,
+        }),
+      );
+    }, point);
+    await page.waitForTimeout(180);
   }
   await page.waitForTimeout(200);
   return page.evaluate(() => document.querySelector("canvas").globeSurface.distance());

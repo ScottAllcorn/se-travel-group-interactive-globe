@@ -12,7 +12,6 @@ type GlobeCanvasProps = {
   resetToken: number;
   trip: TripOverlay | null;
   satelliteEnabled?: boolean;
-  satelliteKey?: string | null;
   onReady: () => void;
   onError: (message: string) => void;
   onMarkers: (
@@ -28,7 +27,6 @@ export function GlobeCanvas({
   resetToken,
   trip,
   satelliteEnabled = false,
-  satelliteKey = null,
   onReady,
   onError,
   onMarkers,
@@ -39,9 +37,7 @@ export function GlobeCanvas({
   const tripRef = useRef(trip);
   tripRef.current = trip;
   const satelliteEnabledRef = useRef(satelliteEnabled);
-  const satelliteKeyRef = useRef(satelliteKey);
   satelliteEnabledRef.current = satelliteEnabled;
-  satelliteKeyRef.current = satelliteKey;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -72,10 +68,7 @@ export function GlobeCanvas({
     };
     void engine.start().then(() => {
       engine.setTripOverlay(tripRef.current);
-      engine.setSatellitePreview(
-        Boolean(satelliteEnabledRef.current),
-        satelliteKeyRef.current ?? null,
-      );
+      engine.setSatellitePreview(Boolean(satelliteEnabledRef.current));
     });
 
     return () => {
@@ -99,8 +92,8 @@ export function GlobeCanvas({
   }, [trip]);
 
   useEffect(() => {
-    engineRef.current?.setSatellitePreview(Boolean(satelliteEnabled), satelliteKey ?? null);
-  }, [satelliteEnabled, satelliteKey]);
+    engineRef.current?.setSatellitePreview(Boolean(satelliteEnabled));
+  }, [satelliteEnabled]);
 
   return (
     <canvas

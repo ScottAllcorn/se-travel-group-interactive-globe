@@ -12,6 +12,7 @@ import {
   SESSION_COOKIE,
   SESSION_TTL_MS,
   sessionCookie,
+  type Role,
 } from "./core/auth";
 import { listAdminUsers, mutateAdminUsers } from "./core/admin";
 import { renderLoginPage } from "./core/brand";
@@ -24,7 +25,21 @@ export interface Env extends SecretMap {
   DB: D1Database;
   ASSETS: Fetcher;
   ESRI_API_KEY?: string;
+  SATELLITE_FOR_CUSTOMERS?: string;
 }
+
+const TILE_PATH = /^\/api\/tiles\/imagery\/([^/]+)\/([^/]+)\/([^/]+)$/;
+const ESRI_TILE_HOST =
+  "https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile";
+const CACHE_HEADER_NAMES = [
+  "cache-control",
+  "etag",
+  "last-modified",
+  "expires",
+  "age",
+  "content-type",
+  "content-length",
+];
 
 const PUBLIC_EXACT = new Set([
   "/login",
@@ -203,6 +218,7 @@ export default {
           username: user.username,
           role: user.role,
           customerName: user.customerName,
+          satellite: satelliteAllowed(user.role, env),
         },
         { headers: noStore() },
       );
@@ -216,21 +232,13 @@ export default {
       return listPreviewCustomers(db, user);
     }
 
-    if (pathname === "/api/satellite-key" && request.method === "GET") {
-      if (user.role !== "admin") {
-        return Response.json(
-          { error: "forbidden" },
-          { status: 403, headers: noStore() },
-        );
-      }
-      const key = env.ESRI_API_KEY?.trim();
-      if (!key) {
-        return Response.json(
-          { error: "satellite key is not configured" },
-          { status: 503, headers: noStore() },
-        );
-      }
-      return Response.json({ key }, { headers: noStore() });
+    if (pathname === "/api/satellite-key") {
+      return Response.json({ error: "not found" }, { status: 404, headers: noStore() });
+    }
+
+    const tileMatch = TILE_PATH.exec(pathname);
+    if (tileMatch) {
+      return proxyImageryTile(request, user.role, env, tileMatch[1], tileMatch[2], tileMatch[3]);
     }
 
     if (pathname === "/api/admin/users") {
@@ -279,3 +287,70 @@ export default {
     return serveAsset(env, request);
   },
 };
+
+function satelliteAllowed(role: Role, env: Env): boolean {
+  if (role === "admin") return true;
+  return env.SATELLITE_FOR_CUSTOMERS === "true";
+}
+
+function parseTileIndex(value: string): number | null {
+  if (!/^\d+$/.test(value)) return null;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed)) return null;
+  return parsed;
+}
+
+async function proxyImageryTile(
+  request: Request,
+  role: Role,
+  env: Env,
+  zRaw: string,
+  yRaw: string,
+  xRaw: string,
+): Promise<Response> {
+  if (request.method !== "GET") {
+    return new Response("Method Not Allowed", { status: 405, headers: noStore() });
+  }
+  if (!satelliteAllowed(role, env)) {
+    return Response.json({ error: "forbidden" }, { status: 403, headers: noStore() });
+  }
+  const z = parseTileIndex(zRaw);
+  const y = parseTileIndex(yRaw);
+  const x = parseTileIndex(xRaw);
+  if (z == null || y == null || x == null || z > 19) {
+    return Response.json({ error: "invalid tile" }, { status: 400, headers: noStore() });
+  }
+  const limit = 2 ** z;
+  if (x >= limit || y >= limit) {
+    return Response.json({ error: "invalid tile" }, { status: 400, headers: noStore() });
+  }
+  const key = env.ESRI_API_KEY?.trim();
+  if (!key) {
+    return Response.json(
+      { error: "satellite imagery is not configured" },
+      { status: 503, headers: noStore() },
+    );
+  }
+  const upstreamUrl = `${ESRI_TILE_HOST}/${z}/${y}/${x}?token=${encodeURIComponent(key)}`;
+  let upstream: Response;
+  try {
+    upstream = await fetch(upstreamUrl);
+  } catch {
+    console.error("Esri imagery tile fetch failed");
+    return Response.json({ error: "imagery unavailable" }, { status: 502, headers: noStore() });
+  }
+  if (upstream.status === 498 || upstream.status === 499 || upstream.status === 403) {
+    console.error(`Esri imagery tile error ${upstream.status}`);
+  }
+  if (!upstream.ok) {
+    const status = upstream.status === 404 ? 404 : 502;
+    return Response.json({ error: "imagery unavailable" }, { status, headers: noStore() });
+  }
+  const headers = new Headers();
+  for (const name of CACHE_HEADER_NAMES) {
+    const value = upstream.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  if (!headers.has("content-type")) headers.set("content-type", "image/jpeg");
+  return new Response(upstream.body, { status: 200, headers });
+}

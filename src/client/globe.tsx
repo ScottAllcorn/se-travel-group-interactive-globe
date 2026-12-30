@@ -13,6 +13,7 @@ function GlobeRoot() {
   const [session, setSession] = useState<{
     username: string;
     role: "customer" | "admin";
+    satellite: boolean;
   } | null>(null);
 
   useEffect(() => {
@@ -24,13 +25,18 @@ function GlobeRoot() {
       const data = (await response.json()) as {
         username: string;
         role: "customer" | "admin";
+        satellite?: boolean;
       };
-      setSession(data);
+      setSession({
+        username: data.username,
+        role: data.role,
+        satellite: Boolean(data.satellite),
+      });
     });
   }, []);
 
   if (!session) return null;
-  return <App username={session.username} role={session.role} />;
+  return <App username={session.username} role={session.role} satellite={session.satellite} />;
 }
 
 createRoot(document.getElementById("root")!).render(

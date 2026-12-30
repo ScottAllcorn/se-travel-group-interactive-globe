@@ -1,14 +1,14 @@
 import * as THREE from "three";
 import { lonLatToVector3 } from "./geo";
 
-const TILE_HOST = "https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile";
+const TILE_PROXY = "/api/tiles/imagery";
 const IMAGERY_RADIUS = 1.0012;
 const MAX_CONCURRENT = 4;
 const MAX_TILES = 36;
 const MIN_ZOOM = 4;
 const MAX_ZOOM = 16;
 const SPAN_FULL_KM = 150;
-const SPAN_OFF_KM = 250;
+const SPAN_OFF_KM = 300;
 const TILE_PIXELS = 256;
 const TILE_OVERLAP = 0.004;
 const TILE_CACHE = 48;
@@ -199,7 +199,6 @@ export class SatelliteLayer {
   private readonly pending = new Set<TileKey>();
   private readonly queue: { z: number; x: number; y: number }[] = [];
   private active = 0;
-  private key: string | null = null;
   private enabled = false;
   private opacity = 0;
   private wanted = new Set<TileKey>();
@@ -225,16 +224,12 @@ export class SatelliteLayer {
     }
   }
 
-  setKey(key: string | null): void {
-    this.key = key;
-  }
-
   getOpacity(): number {
     return this.opacity;
   }
 
   update(camera: THREE.PerspectiveCamera, widthPx: number): void {
-    if (!this.enabled || !this.key) {
+    if (!this.enabled) {
       this.opacity = 0;
       this.group.visible = false;
       return;
@@ -308,11 +303,11 @@ export class SatelliteLayer {
       const next = this.queue.shift();
       if (!next) return;
       const key = tileKey(next.z, next.x, next.y);
-      if (this.tiles.has(key) || this.pending.has(key) || !this.key) continue;
+      if (this.tiles.has(key) || this.pending.has(key)) continue;
       this.pending.add(key);
       this.active += 1;
       this.tilesRequested += 1;
-      void this.loadTile(next.z, next.x, next.y, this.key).finally(() => {
+      void this.loadTile(next.z, next.x, next.y).finally(() => {
         this.pending.delete(key);
         this.active -= 1;
         this.pump();
@@ -320,12 +315,11 @@ export class SatelliteLayer {
     }
   }
 
-  private async loadTile(z: number, x: number, y: number, key: string): Promise<void> {
-    const url = `${TILE_HOST}/${z}/${y}/${x}?token=${encodeURIComponent(key)}`;
+  private async loadTile(z: number, x: number, y: number): Promise<void> {
+    const url = `${TILE_PROXY}/${z}/${y}/${x}`;
     try {
       const texture = await new Promise<THREE.Texture>((resolve, reject) => {
         const loader = new THREE.TextureLoader();
-        loader.setCrossOrigin("anonymous");
         loader.load(url, resolve, undefined, reject);
       });
       texture.colorSpace = THREE.SRGBColorSpace;

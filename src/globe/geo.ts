@@ -159,7 +159,7 @@ export function densifyPolylinePositions(
       lonLatToVector3(lonA, latA, radius, start);
       lonLatToVector3(lonB, latB, radius, end);
       const angle = start.angleTo(end);
-      const steps = Math.max(1, Math.ceil(angle / maxAngle));
+      const steps = Number.isFinite(angle) ? Math.min(2048, Math.max(1, Math.ceil(angle / maxAngle))) : 1;
       previous.copy(start);
       for (let step = 1; step <= steps; step += 1) {
         point.copy(start).lerp(end, step / steps).normalize().multiplyScalar(radius);

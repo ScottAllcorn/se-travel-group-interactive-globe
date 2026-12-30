@@ -278,7 +278,7 @@ async function checkCloseChrome(viewport) {
   await page.click("button[type=submit]");
   await page.waitForSelector('[data-app-ready="true"]', { timeout: 30000 });
   await page.waitForFunction(() => Boolean(document.querySelector("canvas")?.globeSurface));
-  for (let step = 0; step < 12; step += 1) {
+  for (let step = 0; step < 36; step += 1) {
     const state = await page.evaluate(() => {
       const canvas = document.querySelector("canvas");
       return {
@@ -287,9 +287,19 @@ async function checkCloseChrome(viewport) {
       };
     });
     if (!state.point || state.distance <= 1.02) break;
-    await page.mouse.move(state.point.x, state.point.y + 24);
-    await page.mouse.wheel(0, -220);
-    await page.waitForTimeout(120);
+    await page.evaluate(({ x, y }) => {
+      document.querySelector("canvas").dispatchEvent(
+        new WheelEvent("wheel", {
+          bubbles: true,
+          cancelable: true,
+          clientX: x,
+          clientY: y,
+          deltaY: -100,
+          deltaMode: 0,
+        }),
+      );
+    }, { x: state.point.x, y: state.point.y + 24 });
+    await page.waitForTimeout(180);
   }
   await page.waitForTimeout(700);
   const overlaps = await page.evaluate(() => {

@@ -221,6 +221,24 @@ button {
   background: rgba(8, 8, 8, 0.85);
 }
 
+.satellite-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 88px;
+  z-index: 4;
+  margin: 0;
+  padding: 7px 12px;
+  border: 1px solid rgba(243, 168, 79, 0.45);
+  border-radius: 8px;
+  background: rgba(8, 8, 8, 0.88);
+  color: #f3a84f;
+  font-family: "Josefin Sans", "Manrope", sans-serif;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
 .map-attribution {
   position: absolute;
   left: 28px;
@@ -346,6 +364,7 @@ button {
   color: #ffffff;
   pointer-events: auto;
   cursor: pointer;
+  touch-action: none;
 }
 
 .flag-pin-button {
@@ -659,6 +678,12 @@ button {
 
   .interaction-hint {
     display: none;
+  }
+
+  .satellite-hint {
+    bottom: 36px;
+    max-width: calc(100% - 32px);
+    text-align: center;
   }
 
   .map-attribution {

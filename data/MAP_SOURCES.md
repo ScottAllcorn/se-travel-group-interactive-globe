@@ -1,6 +1,6 @@
 # Map Data Sources
 
-The globe draws vector outlines for coastlines, borders, rivers, and the cruise route. An admin satellite preview can fade in Esri World Imagery underneath those vectors when the view is close.
+The globe draws vector outlines for coastlines, borders, rivers, and the cruise route. Close zoom fades in Esri World Imagery underneath those vectors. The browser requests tiles from the Worker proxy; the Esri key stays on the server.
 
 ## Low detail, zoomed out
 
@@ -56,4 +56,4 @@ Suggested citation: Made with Natural Earth. Free vector and raster map data @ n
 
 ## Rendering
 
-Outlines, the Danube, and the cruise route are drawn as screen-space lines with a constant pixel width. When the camera is close, the globe switches from the 50m world outlines to the 10m regional tile. On that close view, the cruise stretch is drawn by the route itself. Natural Earth river segments within about 0.22 degrees of that stretch are omitted. The pale river continues past Budapest and Regensburg on the OpenStreetMap Danube main stream, then joins the Natural Earth river beyond those extensions. The `imagery-layer` group can fade in Esri World Imagery for an admin satellite preview while the vector outlines, river, route, flags, and labels stay on top.
+Outlines, the Danube, and the cruise route are drawn as screen-space lines with a constant pixel width. When the camera is close, the globe switches from the 50m world outlines to the 10m regional tile. On that close view, the cruise stretch is drawn by the route itself. Natural Earth river segments within about 0.28 degrees of that stretch or of the OpenStreetMap extensions past Budapest and Regensburg are omitted at every zoom, including rivers that only run beside an extension. Natural Earth boundary segments within about 0.16 degrees of the same OpenStreetMap centerline are omitted as well, because those borders follow the Danube and otherwise read as a second pale line beside the route. The Natural Earth river resumes beyond those extensions. The `imagery-layer` group fades in Esri World Imagery as the view span drops through about 300 km and reaches full opacity at about 150 km, while the vector outlines, river, route, flags, and labels stay on top. Esri and OpenStreetMap credits stay visible whenever the imagery shows.

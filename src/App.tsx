@@ -1009,17 +1009,18 @@ function nudgeStopLabelsForCountries(
 export function App({
   username,
   role,
+  satellite = false,
 }: {
   username?: string;
   role?: "customer" | "admin";
+  satellite?: boolean;
 }) {
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [autoRotate, setAutoRotate] = useState(false);
   const [resetToken, setResetToken] = useState(0);
-  const [satellitePreview, setSatellitePreview] = useState(false);
-  const [satelliteKey, setSatelliteKey] = useState<string | null>(null);
   const [imageryVisible, setImageryVisible] = useState(false);
+  const [satelliteHintDismissed, setSatelliteHintDismissed] = useState(false);
   const [trips, setTrips] = useState<TripRecord[]>([]);
   const [previewCustomers, setPreviewCustomers] = useState<
     { id: string; name: string; tripCount: number }[]
@@ -1059,6 +1060,7 @@ export function App({
 
   const handleImagery = useCallback((visible: boolean) => {
     setImageryVisible(visible);
+    if (visible) setSatelliteHintDismissed(true);
   }, []);
 
   useEffect(() => {
@@ -1126,39 +1128,6 @@ export function App({
       cancelled = true;
     };
   }, [role, previewCustomerId]);
-
-  useEffect(() => {
-    if (role !== "admin") {
-      setSatellitePreview(false);
-      setSatelliteKey(null);
-      setImageryVisible(false);
-      return;
-    }
-    const requested = new URLSearchParams(window.location.search).get("satellite") === "1";
-    if (requested) setSatellitePreview(true);
-  }, [role]);
-
-  useEffect(() => {
-    if (role !== "admin" || !satellitePreview) {
-      setSatelliteKey(null);
-      return;
-    }
-    let cancelled = false;
-    void fetch("/api/satellite-key", { cache: "no-store" }).then(async (response) => {
-      if (!response.ok) {
-        if (!cancelled) {
-          setSatelliteKey(null);
-          setSatellitePreview(false);
-        }
-        return;
-      }
-      const data = (await response.json()) as { key?: string };
-      if (!cancelled) setSatelliteKey(data.key ?? null);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [role, satellitePreview]);
 
   const trip = trips[0] ?? null;
   const countryAnchors = useMemo<CountryLabelAnchor[]>(() => {
@@ -1369,8 +1338,7 @@ export function App({
           autoRotate={autoRotate}
           resetToken={resetToken}
           trip={overlay}
-          satelliteEnabled={role === "admin" && satellitePreview && Boolean(satelliteKey)}
-          satelliteKey={role === "admin" ? satelliteKey : null}
+          satelliteEnabled={satellite}
           onReady={handleReady}
           onError={handleError}
           onMarkers={handleMarkers}
@@ -1540,16 +1508,6 @@ export function App({
           </label>
         ) : null}
         {role === "admin" ? (
-          <button
-            type="button"
-            className={`control-button${satellitePreview ? " is-active" : ""}`}
-            aria-pressed={satellitePreview}
-            onClick={() => setSatellitePreview((value) => !value)}
-          >
-            Satellite Preview
-          </button>
-        ) : null}
-        {role === "admin" ? (
           <a className="control-button" href="/admin">
             Admin
           </a>
@@ -1562,6 +1520,9 @@ export function App({
       </div>
       {username ? <p className="session-user">{username}</p> : null}
 
+      {satellite && !imageryVisible && !satelliteHintDismissed ? (
+        <p className="satellite-hint">Zoom In For Satellite View</p>
+      ) : null}
       <p className="interaction-hint">Drag to rotate · Scroll or pinch to zoom</p>
       <p className="map-attribution">
         © OpenStreetMap contributors
