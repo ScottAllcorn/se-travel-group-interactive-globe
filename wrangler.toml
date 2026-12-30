@@ -1,0 +1,15 @@
+name = "interactive-globe"
+main = "src/worker.ts"
+compatibility_date = "2026-12-30"
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+run_worker_first = true
+not_found_handling = "none"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "se-travel-group-globe"
+database_id = "ebd78950-b2fb-475f-986f-54e460eabc85"
+migrations_dir = "migrations"

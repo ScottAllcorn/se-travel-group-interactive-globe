@@ -4,3 +4,5 @@ dist
 .pglite
 .DS_Store
 *.local
+.dev.vars
+.wrangler
