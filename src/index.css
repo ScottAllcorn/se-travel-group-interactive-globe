@@ -37,6 +37,7 @@ button {
   position: relative;
   width: 100%;
   height: 100%;
+  overflow: hidden;
   background:
     radial-gradient(circle at 50% 46%, rgba(243, 168, 79, 0.045), transparent 42%),
     var(--bg);
@@ -178,6 +179,181 @@ button {
   color: var(--muted);
 }
 
+.sample-badge {
+  position: absolute;
+  top: calc(100vw * 300 / 2400 + 12px);
+  right: 28px;
+  z-index: 3;
+  padding: 6px 12px;
+  border: 1px solid rgba(243, 168, 79, 0.7);
+  border-radius: 999px;
+  background: rgba(8, 8, 8, 0.82);
+  color: var(--gold);
+  font-family: "Josefin Sans", "Manrope", sans-serif;
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+.trip-footnote {
+  position: absolute;
+  right: 28px;
+  bottom: 32px;
+  z-index: 2;
+  max-width: min(420px, 42vw);
+  margin: 0;
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: right;
+  pointer-events: none;
+}
+
+.flag-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.flag-marker {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 4px 8px 4px 4px;
+  border: 0;
+  background: transparent;
+  color: #ffffff;
+  transform: translate(-8px, -22px);
+  pointer-events: auto;
+  cursor: pointer;
+  z-index: 2;
+}
+
+.flag-pin {
+  width: 14px;
+  height: 18px;
+  background: #f3a84f;
+  clip-path: polygon(0 0, 100% 0, 100% 68%, 50% 100%, 0 68%);
+  box-shadow: 0 0 0 1px rgba(8, 8, 8, 0.45);
+}
+
+.flag-marker.is-scenic .flag-pin {
+  background: #ffffff;
+}
+
+.flag-label {
+  padding: 4px 8px;
+  border: 1px solid rgba(243, 168, 79, 0.45);
+  border-radius: 999px;
+  background: rgba(8, 8, 8, 0.82);
+  font-family: "Josefin Sans", "Manrope", sans-serif;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.flag-marker.is-scenic .flag-label {
+  border-color: rgba(255, 255, 255, 0.45);
+}
+
+.stop-sheet-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(8, 8, 8, 0.42);
+}
+
+.stop-sheet {
+  position: relative;
+  width: min(460px, 100%);
+  max-height: min(86vh, 760px);
+  overflow: auto;
+  padding: 28px 24px 22px;
+  border: 1px solid rgba(243, 168, 79, 0.45);
+  background: #080808;
+  color: #ffffff;
+  font-family: "Josefin Sans", "Manrope", sans-serif;
+}
+
+.stop-sheet-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  border: 1px solid rgba(243, 168, 79, 0.55);
+  background: transparent;
+  color: #f3a84f;
+  padding: 6px 10px;
+  font: inherit;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.stop-sheet-kicker {
+  margin: 0 28px 8px 0;
+  color: #f3a84f;
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.stop-sheet h2,
+.stop-sheet h3,
+.stop-sheet h4 {
+  margin: 0 0 10px;
+  color: #ffffff;
+  font-family: "Josefin Sans", "Manrope", sans-serif;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+
+.stop-sheet h2 {
+  font-size: 28px;
+  color: #f3a84f;
+}
+
+.stop-sheet h3 {
+  margin-top: 18px;
+  color: #f3a84f;
+  font-size: 18px;
+}
+
+.stop-sheet h4 {
+  font-size: 15px;
+}
+
+.stop-sheet p,
+.stop-sheet li {
+  margin: 0 0 10px;
+  color: #ffffff;
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.stop-sheet ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.stop-sources {
+  margin-top: 16px;
+  color: #a3a3a3;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.stop-sources a {
+  color: #f3a84f;
+}
+
 .status-veil {
   position: absolute;
   inset: 0;
@@ -211,8 +387,13 @@ button {
     top: calc(100vw * 300 / 2400 + 52px);
   }
 
+  .sample-badge {
+    top: calc(100vw * 300 / 2400 + 60px);
+    right: 16px;
+  }
+
   .control-dock {
-    bottom: 54px;
+    bottom: 72px;
     width: calc(100% - 32px);
     justify-content: center;
   }
@@ -231,5 +412,39 @@ button {
 
   .phase-note {
     bottom: 12px;
+  }
+
+  .interaction-hint {
+    display: none;
+  }
+
+  .trip-footnote {
+    left: 16px;
+    right: 16px;
+    bottom: 14px;
+    max-width: none;
+    text-align: center;
+  }
+
+  .flag-label {
+    max-width: 158px;
+    font-size: 11px;
+    white-space: normal;
+    line-height: 1.2;
+  }
+
+  .stop-sheet-backdrop {
+    place-items: end center;
+    padding: 0;
+  }
+
+  .stop-sheet {
+    width: 100%;
+    max-height: min(78vh, 640px);
+    border-right: 0;
+    border-bottom: 0;
+    border-left: 0;
+    border-radius: 18px 18px 0 0;
+    padding-bottom: 28px;
   }
 }

@@ -1,8 +1,8 @@
 # SE Travel Group Interactive Globe
 
-Phase 1 is a bare interactive 3D wireframe globe behind an app-owned sign-in. It supports drag rotation, zoom, reset view, a gentle auto-rotate toggle, and sign-out.
+The interactive 3D wireframe globe sits behind an app-owned sign-in. It supports drag rotation, zoom, reset view, a gentle auto-rotate toggle, and sign-out.
 
-Destination pins, route arcs, location cards, and itinerary data stay hidden until a later phase. Trip records are stored per customer and are empty for now.
+Trip records are stored per customer in D1. The globe loads only the signed-in user's own customer trips through `/api/trips`. A removable sample Danube cruise can be seeded for the Demo Client. See `DEPLOY.md` for seed and removal commands.
 
 ## Access
 
@@ -15,6 +15,7 @@ Admins manage customer logins at `/admin`: add a login, reset a password, deacti
 ```bash
 npm run build
 npx wrangler d1 migrations apply se-travel-group-globe --local
+npx wrangler d1 execute se-travel-group-globe --local --file sql/seed-sample-danube.sql
 npx wrangler dev --local --ip 127.0.0.1 --port 8787
 ```
 

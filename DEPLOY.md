@@ -8,11 +8,12 @@ D1 database: `se-travel-group-globe` (`ebd78950-b2fb-475f-986f-54e460eabc85`)
 
 Deploys need `CLOUDFLARE_API_TOKEN` plus `CLOUDFLARE_ACCOUNT_ID=8a7fef0132e3c21079eb12185fe0b531`. Never print secret values.
 
-## Apply schema and publish
+## Apply schema, seed sample data, and publish
 
 ```bash
 npm run build
 npx wrangler d1 migrations apply se-travel-group-globe --remote
+npx wrangler d1 execute se-travel-group-globe --remote --file sql/seed-sample-danube.sql
 printf '%s' "$GLOBE_DEMO_PASSWORD" | npx wrangler secret put GLOBE_DEMO_PASSWORD
 printf '%s' "$GLOBE_SCOTT_PASSWORD" | npx wrangler secret put GLOBE_SCOTT_PASSWORD
 printf '%s' "$GLOBE_ERIEN_PASSWORD" | npx wrangler secret put GLOBE_ERIEN_PASSWORD
@@ -21,11 +22,26 @@ npx wrangler deploy
 
 Each Worker secret must be at least 12 characters. On boot, a changed secret replaces that login's current password.
 
+The sample seed is idempotent. Re-running `sql/seed-sample-danube.sql` replaces the sample trip and restores it after removal. It attaches the cruise to the Demo Client customer and marks every sample row `is_sample = 1`.
+
+## Remove sample data
+
+Admins can open `/admin` and use **Remove Sample Data**. The control asks for confirmation, then deletes every `is_sample` row.
+
+The same removal is available as SQL:
+
+```bash
+npx wrangler d1 execute se-travel-group-globe --remote --file sql/remove-sample-data.sql
+```
+
+Local removal uses `--local` instead of `--remote`.
+
 ## Local
 
 ```bash
 npm run build
 npx wrangler d1 migrations apply se-travel-group-globe --local
+npx wrangler d1 execute se-travel-group-globe --local --file sql/seed-sample-danube.sql
 npx wrangler dev --local --ip 127.0.0.1 --port 8787
 ```
 

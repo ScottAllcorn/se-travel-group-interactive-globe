@@ -1,5 +1,8 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import "@fontsource/josefin-sans/400.css";
+import "@fontsource/josefin-sans/500.css";
+import "@fontsource/josefin-sans/600.css";
 import "@fontsource/manrope/400.css";
 import "@fontsource/manrope/500.css";
 import "@fontsource/manrope/600.css";

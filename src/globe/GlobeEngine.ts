@@ -4,17 +4,98 @@ import {
   buildCountryOutlineGeometry,
   buildGraticuleGeometry,
   GLOBE_RADIUS,
+  lonLatToVector3,
   type CountryCollection,
 } from "./geo";
+
+function samePoint(a: LonLat, b: LonLat): boolean {
+  return Math.abs(a[0] - b[0]) < 1e-5 && Math.abs(a[1] - b[1]) < 1e-5;
+}
+
+function splitRouteAroundScenic(
+  route: LonLat[],
+  scenic: { coordinates: LonLat[] }[],
+): LonLat[][] {
+  if (route.length < 2) return [];
+  const scenicKeys = new Set<string>();
+  for (const segment of scenic) {
+    for (let i = 0; i < segment.coordinates.length - 1; i += 1) {
+      const a = segment.coordinates[i];
+      const b = segment.coordinates[i + 1];
+      scenicKeys.add(`${a[0]},${a[1]}|${b[0]},${b[1]}`);
+    }
+  }
+
+  const pieces: LonLat[][] = [];
+  let current: LonLat[] = [route[0]];
+  for (let i = 0; i < route.length - 1; i += 1) {
+    const a = route[i];
+    const b = route[i + 1];
+    const scenicEdge = scenicKeys.has(`${a[0]},${a[1]}|${b[0]},${b[1]}`);
+    if (scenicEdge) {
+      if (current.length >= 2) pieces.push(current);
+      current = [b];
+      continue;
+    }
+    if (!samePoint(current[current.length - 1], a)) current.push(a);
+    current.push(b);
+  }
+  if (current.length >= 2) pieces.push(current);
+  return pieces;
+}
+
+function densifyOnSphere(
+  coordinates: LonLat[],
+  radius: number,
+): THREE.Vector3[] {
+  const points: THREE.Vector3[] = [];
+  const scratchA = new THREE.Vector3();
+  const scratchB = new THREE.Vector3();
+  for (let i = 0; i < coordinates.length - 1; i += 1) {
+    const [lonA, latA] = coordinates[i];
+    const [lonB, latB] = coordinates[i + 1];
+    lonLatToVector3(lonA, latA, radius, scratchA);
+    lonLatToVector3(lonB, latB, radius, scratchB);
+    const angle = scratchA.angleTo(scratchB);
+    const steps = Math.max(1, Math.ceil(angle / 0.008));
+    for (let step = 0; step < steps; step += 1) {
+      const t = step / steps;
+      points.push(scratchA.clone().lerp(scratchB, t).normalize().multiplyScalar(radius));
+    }
+  }
+  const last = coordinates[coordinates.length - 1];
+  if (last) {
+    points.push(lonLatToVector3(last[0], last[1], radius));
+  }
+  return points;
+}
 
 const VIEW_DIRECTION = new THREE.Vector3(1.18, 0.52, 4.92).normalize();
 const MIN_DISTANCE = 1.48;
 const MAX_DISTANCE = 7.4;
 const FRAME_MARGIN = 1.34;
+const ROUTE_RADIUS = 1.006;
+const SCENIC_RADIUS = 1.009;
+
+export type LonLat = [number, number];
+
+export type TripOverlay = {
+  route: LonLat[];
+  segments: { style: string; coordinates: LonLat[] }[];
+  stops: { id: string; lon: number; lat: number }[];
+};
+
+export type ProjectedMarker = {
+  id: string;
+  x: number;
+  y: number;
+  visible: boolean;
+};
 
 export type GlobeEngineHandlers = {
   onReady?: () => void;
   onError?: (message: string) => void;
+  onMarkers?: (markers: ProjectedMarker[]) => void;
 };
 
 export class GlobeEngine {
@@ -31,6 +112,9 @@ export class GlobeEngine {
   private disposed = false;
   private autoRotate = false;
   private fittedDistance = 5;
+  private tripStops: { id: string; lon: number; lat: number }[] = [];
+  private readonly projected = new THREE.Vector3();
+  private readonly world = new THREE.Vector3();
 
   constructor(canvas: HTMLCanvasElement, handlers: GlobeEngineHandlers = {}) {
     this.canvas = canvas;
@@ -118,6 +202,119 @@ export class GlobeEngine {
     this.camera.position.copy(VIEW_DIRECTION).multiplyScalar(distance);
     this.controls.target.set(0, 0, 0);
     this.controls.update();
+  }
+
+  setTripOverlay(trip: TripOverlay | null): void {
+    this.clearTripOverlay();
+    this.tripStops = trip?.stops ?? [];
+    if (!trip) {
+      this.emitMarkers();
+      return;
+    }
+
+    const scenic = trip.segments.filter(
+      (segment) => segment.style === "scenic" && segment.coordinates.length >= 2,
+    );
+    const cruisePieces = splitRouteAroundScenic(trip.route, scenic);
+    for (const piece of cruisePieces) {
+      if (piece.length >= 2) {
+        this.overlays.add(this.buildRouteLine(piece, 0xf3a84f, ROUTE_RADIUS, false));
+      }
+    }
+
+    for (const segment of scenic) {
+      this.overlays.add(
+        this.buildRouteLine(segment.coordinates, 0xffffff, SCENIC_RADIUS, true),
+      );
+    }
+
+    if (trip.route.length >= 2) {
+      this.focusOnRoute(trip.route);
+    }
+    this.emitMarkers();
+  }
+
+  private clearTripOverlay(): void {
+    const children = [...this.overlays.children];
+    for (const child of children) {
+      this.overlays.remove(child);
+      const line = child as THREE.Line;
+      line.geometry?.dispose();
+      const material = line.material;
+      if (Array.isArray(material)) {
+        material.forEach((entry) => entry.dispose());
+      } else {
+        material?.dispose();
+      }
+    }
+  }
+
+  private buildRouteLine(
+    coordinates: LonLat[],
+    color: number,
+    radius: number,
+    dashed: boolean,
+  ): THREE.Line {
+    const points = densifyOnSphere(coordinates, radius);
+    const geometry = new THREE.BufferGeometry().setFromPoints(points);
+    const material = dashed
+      ? new THREE.LineDashedMaterial({
+          color,
+          dashSize: 0.04,
+          gapSize: 0.022,
+          transparent: true,
+          opacity: 1,
+          depthWrite: false,
+        })
+      : new THREE.LineBasicMaterial({
+          color,
+          transparent: true,
+          opacity: 0.96,
+          depthWrite: false,
+        });
+    const line = new THREE.Line(geometry, material);
+    if (dashed) line.computeLineDistances();
+    line.renderOrder = dashed ? 5 : 4;
+    return line;
+  }
+
+  private focusOnRoute(coordinates: LonLat[]): void {
+    const center = new THREE.Vector3();
+    for (const [lon, lat] of coordinates) {
+      center.add(lonLatToVector3(lon, lat, 1));
+    }
+    if (center.lengthSq() === 0) return;
+    center.normalize();
+    const distance = Math.max(MIN_DISTANCE + 0.18, Math.min(this.frameDistance() * 0.38, 1.86));
+    this.camera.position.copy(center).multiplyScalar(distance);
+    this.controls.target.set(0, 0, 0);
+    this.controls.update();
+  }
+
+  private emitMarkers(): void {
+    if (!this.handlers.onMarkers) return;
+    const width = this.canvas.clientWidth || 1;
+    const height = this.canvas.clientHeight || 1;
+    const cameraDir = this.camera.position.clone().normalize();
+    const markers = this.tripStops.map((stop) => {
+      lonLatToVector3(stop.lon, stop.lat, ROUTE_RADIUS, this.world);
+      const facing = this.world.clone().normalize().dot(cameraDir) > 0.12;
+      this.projected.copy(this.world).project(this.camera);
+      const visible =
+        facing &&
+        this.projected.z < 1 &&
+        this.projected.x >= -1.15 &&
+        this.projected.x <= 1.15 &&
+        this.projected.y >= -1.15 &&
+        this.projected.y <= 1.15;
+      return {
+        id: stop.id,
+        x: (this.projected.x * 0.5 + 0.5) * width,
+        y: (-this.projected.y * 0.5 + 0.5) * height,
+        visible,
+      };
+    });
+    this.handlers.onMarkers(markers);
   }
 
   dispose(): void {
@@ -259,6 +456,7 @@ export class GlobeEngine {
     if (this.disposed) return;
     this.frameId = requestAnimationFrame(this.animate);
     this.controls.update();
+    this.emitMarkers();
     this.renderer.render(this.scene, this.camera);
   };
 

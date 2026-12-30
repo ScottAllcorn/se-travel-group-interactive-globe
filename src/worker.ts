@@ -15,6 +15,7 @@ import {
 } from "./core/auth";
 import { listAdminUsers, mutateAdminUsers } from "./core/admin";
 import { renderLoginPage } from "./core/brand";
+import { handleSampleData } from "./core/sample";
 import { existingLoginNames, seedFromSecrets, type SecretMap } from "./core/seed";
 import type { SqlDb } from "./core/sql";
 import { listTrips } from "./core/trips";
@@ -220,6 +221,16 @@ export default {
       if (request.method === "GET") return listAdminUsers(db);
       if (request.method === "POST") return mutateAdminUsers(db, request);
       return new Response("Method Not Allowed", { status: 405, headers: noStore() });
+    }
+
+    if (pathname === "/api/admin/sample-data") {
+      if (user.role !== "admin") {
+        return Response.json(
+          { error: "forbidden" },
+          { status: 403, headers: noStore() },
+        );
+      }
+      return handleSampleData(db, request);
     }
 
     if (pathname === "/geo/countries-50m.geojson" && request.method === "GET") {
