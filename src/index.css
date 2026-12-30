@@ -130,6 +130,8 @@ button {
   border: 1px solid var(--line);
   background: rgba(14, 14, 14, 0.82);
   color: var(--text);
+  min-height: 44px;
+  min-width: 44px;
   padding: 10px 14px;
   border-radius: 999px;
   font-size: 12px;
@@ -283,12 +285,13 @@ button {
   right: 28px;
   bottom: 88px;
   z-index: 4;
-  max-width: min(420px, 42vw);
+  max-width: min(60ch, calc(100% - 56px));
   margin: 0;
   color: #d4d4d4;
   font-size: 12px;
   line-height: 1.45;
-  text-align: right;
+  text-align: left;
+  text-wrap: balance;
   pointer-events: none;
   padding: 8px 12px;
   border: 0;
@@ -375,6 +378,68 @@ button {
   z-index: 4;
   pointer-events: none;
   overflow: visible;
+  transition: opacity 180ms ease;
+}
+
+.flag-cluster {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  margin-left: -22px;
+  margin-top: -44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  z-index: 5;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: opacity 180ms ease;
+}
+
+.flag-cluster-pin {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 2px;
+  height: 14px;
+  background: #f3a84f;
+  transform: translate(-50%, 0);
+  box-shadow: 0 0 0 0.5px rgba(8, 8, 8, 0.7);
+}
+
+.flag-cluster-badge {
+  position: absolute;
+  left: 50%;
+  top: 6px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #f3a84f;
+  color: #080808;
+  font-family: "Josefin Sans", "Manrope", sans-serif;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  transform: translate(-50%, 0);
+  box-shadow: 0 0 0 1px rgba(8, 8, 8, 0.45);
+}
+
+.flag-cluster-name {
+  position: absolute;
+  left: calc(50% + 12px);
+  top: 4px;
+  padding: 2px 6px;
+  border: 1px solid #f3a84f;
+  border-radius: 3px;
+  background: #080808;
+  color: #ffffff;
+  font-family: "Josefin Sans", "Manrope", sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
 }
 
 .flag-pin-button.is-scenic {
@@ -505,6 +570,18 @@ button {
   white-space: nowrap;
 }
 
+.app-shell.is-imagery .country-label {
+  color: #ffffff;
+  text-shadow:
+    0 0 4px rgba(8, 8, 8, 0.95),
+    0 1px 3px rgba(8, 8, 8, 0.95);
+}
+
+.app-shell.is-imagery .flag-name,
+.app-shell.is-imagery .flag-cluster-name {
+  border-color: #ffffff;
+}
+
 .country-label {
   position: absolute;
   z-index: 1;
@@ -516,6 +593,7 @@ button {
   text-transform: uppercase;
   white-space: nowrap;
   pointer-events: none;
+  transition: opacity 150ms ease;
   text-shadow:
     0 0 6px rgba(8, 8, 8, 0.95),
     0 0 12px rgba(8, 8, 8, 0.9);
@@ -666,6 +744,50 @@ button {
   pointer-events: auto;
 }
 
+@media (max-width: 1280px) {
+  .app-header h1 {
+    right: 16px;
+    max-width: min(38vw, 240px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 14px;
+  }
+
+  .control-dock {
+    left: 12px;
+    right: 12px;
+    bottom: 14px;
+    width: auto;
+    max-width: calc(100% - 24px);
+    transform: none;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .route-legend {
+    left: 16px;
+    bottom: 128px;
+  }
+
+  .interaction-hint,
+  .satellite-hint {
+    left: 50%;
+    right: auto;
+    bottom: 118px;
+    transform: translateX(-50%);
+    max-width: calc(100% - 32px);
+  }
+
+  .trip-footnote {
+    left: 16px;
+    right: auto;
+    bottom: 68px;
+    max-width: min(60ch, calc(100% - 32px));
+    text-align: left;
+    text-wrap: balance;
+  }
+}
+
 @media (max-width: 760px) {
   .app-header h1 {
     position: static;
@@ -701,6 +823,7 @@ button {
   }
 
   .control-button {
+    min-height: 44px;
     padding: 8px 10px;
     font-size: 11px;
     letter-spacing: 0.04em;
@@ -736,7 +859,10 @@ button {
   }
 
   .satellite-hint {
-    bottom: 36px;
+    left: 50%;
+    right: auto;
+    bottom: 228px;
+    transform: translateX(-50%);
     max-width: calc(100% - 32px);
     text-align: center;
   }
@@ -753,10 +879,11 @@ button {
 
   .trip-footnote {
     left: 16px;
-    right: 16px;
+    right: auto;
     bottom: 56px;
-    max-width: none;
-    text-align: center;
+    max-width: min(60ch, calc(100% - 32px));
+    text-align: left;
+    text-wrap: balance;
     padding: 8px 12px;
     border: 0;
     background: rgba(8, 8, 8, 0.85);

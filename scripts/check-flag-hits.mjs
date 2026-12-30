@@ -30,8 +30,11 @@ async function login(page) {
   await page.fill("#password", password);
   await page.click("button[type=submit]");
   await page.waitForSelector('[data-app-ready="true"]', { timeout: 30000 });
+  await page.waitForSelector(".vacation-cta", { timeout: 15000 });
   await flyToTrip(page);
-  await page.waitForFunction(() => document.querySelectorAll(".flag-pin-button").length >= 7);
+  await page.waitForFunction(() => document.querySelectorAll(".flag-pin-button").length >= 7, null, {
+    timeout: 8000,
+  });
   await page.waitForTimeout(400);
 }
 

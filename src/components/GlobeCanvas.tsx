@@ -12,6 +12,7 @@ type GlobeCanvasProps = {
   resetToken: number;
   trip: TripOverlay | null;
   satelliteEnabled?: boolean;
+  imageryMode?: "auto" | "satellite" | "map";
   onReady: () => void;
   onError: (message: string) => void;
   onMarkers: (
@@ -29,6 +30,7 @@ export function GlobeCanvas({
   resetToken,
   trip,
   satelliteEnabled = false,
+  imageryMode = "auto",
   onReady,
   onError,
   onMarkers,
@@ -40,8 +42,11 @@ export function GlobeCanvas({
   const engineRef = useRef<GlobeEngine | null>(null);
   const tripRef = useRef(trip);
   tripRef.current = trip;
+  const pendingFly = useRef(false);
   const satelliteEnabledRef = useRef(satelliteEnabled);
   satelliteEnabledRef.current = satelliteEnabled;
+  const imageryModeRef = useRef(imageryMode);
+  imageryModeRef.current = imageryMode;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -56,6 +61,10 @@ export function GlobeCanvas({
     }
 
     engineRef.current = engine;
+    if (pendingFly.current) {
+      pendingFly.current = false;
+      engine.flyToTrip();
+    }
     const surface = canvas as HTMLCanvasElement & {
       globeSurface?: {
         pick: (clientX: number, clientY: number) => { lon: number; lat: number } | null;
@@ -77,6 +86,7 @@ export function GlobeCanvas({
     void engine.start().then(() => {
       engine.setTripOverlay(tripRef.current);
       engine.setSatellitePreview(Boolean(satelliteEnabledRef.current));
+      engine.setImageryMode(imageryModeRef.current);
     });
 
     return () => {
@@ -92,12 +102,14 @@ export function GlobeCanvas({
 
   useEffect(() => {
     if (resetToken === 0) return;
+    pendingFly.current = false;
     engineRef.current?.resetView();
   }, [resetToken]);
 
   useEffect(() => {
     if (flyToken === 0) return;
-    engineRef.current?.flyToTrip();
+    if (engineRef.current) engineRef.current.flyToTrip();
+    else pendingFly.current = true;
   }, [flyToken]);
 
   useEffect(() => {
@@ -107,6 +119,10 @@ export function GlobeCanvas({
   useEffect(() => {
     engineRef.current?.setSatellitePreview(Boolean(satelliteEnabled));
   }, [satelliteEnabled]);
+
+  useEffect(() => {
+    engineRef.current?.setImageryMode(imageryMode);
+  }, [imageryMode]);
 
   return (
     <canvas

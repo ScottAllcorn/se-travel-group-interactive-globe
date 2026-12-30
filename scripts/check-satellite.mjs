@@ -221,9 +221,9 @@ await flyToTrip(page);
 const toggle = await page.getByRole("button", { name: "Satellite Preview" }).count();
 if (toggle !== 0) fail("Satellite Preview toggle should be gone");
 const hint = page.locator(".satellite-hint");
-if (!(await hint.isVisible().catch(() => false))) fail("overview should show Zoom In For Satellite View");
-if ((await hint.textContent()) !== "Zoom In For Satellite View") {
-  fail("satellite hint text should be Zoom In For Satellite View");
+if (!(await hint.isVisible().catch(() => false))) fail("overview should show Use Satellite View For Imagery");
+if ((await hint.textContent()) !== "Use Satellite View For Imagery") {
+  fail("satellite hint text should be Use Satellite View For Imagery");
 }
 const flag = page.locator(".flag-pin-button").first();
 const flagBox = await flag.boundingBox();
@@ -240,7 +240,7 @@ else {
   await flyToTrip(page);
 }
 
-const budapest = { lon: 19.042168, lat: 47.505601 };
+const budapest = { lon: 19.049199, lat: 47.490694 };
 let appeared = false;
 for (let step = 0; step < 60; step += 1) {
   const state = await page.evaluate((stop) => {

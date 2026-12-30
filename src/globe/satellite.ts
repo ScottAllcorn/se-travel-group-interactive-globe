@@ -6,14 +6,15 @@ const TILE_PROXY = "/api/tiles/imagery";
 // route once the camera is close and the view is off the screen center.
 const IMAGERY_RADIUS = 1.00235;
 const MAX_CONCURRENT = 4;
-const MAX_TILES = 36;
-const MIN_ZOOM = 4;
+const MAX_TILES = 80;
+const WORLD_TILE_BUDGET = 64;
+const MIN_ZOOM = 2;
 const MAX_ZOOM = 16;
 const SPAN_FULL_KM = 150;
 const SPAN_OFF_KM = 300;
-const TILE_PIXELS = 256;
-const TILE_OVERLAP = 0.004;
-const TILE_CACHE = 48;
+const TILE_CACHE = 160;
+
+export type ImageryMode = "auto" | "satellite" | "map";
 const EARTH_KM = 6371;
 
 type TileKey = string;
@@ -25,6 +26,13 @@ type LoadedTile = {
 
 function tileKey(z: number, x: number, y: number): TileKey {
   return `${z}/${x}/${y}`;
+}
+
+function parentTileKey(key: TileKey): TileKey | null {
+  const [zRaw, xRaw, yRaw] = key.split("/");
+  const z = Number(zRaw);
+  if (!Number.isFinite(z) || z <= MIN_ZOOM) return null;
+  return `${z - 1}/${Number(xRaw) >> 1}/${Number(yRaw) >> 1}`;
 }
 
 function lonToTileX(lon: number, zoom: number): number {
@@ -93,9 +101,10 @@ function visibleLonLat(camera: THREE.PerspectiveCamera): {
   north: number;
 } | null {
   const samples: { lon: number; lat: number }[] = [];
-  for (let iy = 0; iy <= 4; iy += 1) {
-    for (let ix = 0; ix <= 4; ix += 1) {
-      const hit = hitGlobe(camera, (ix / 4) * 2 - 1, (iy / 4) * 2 - 1);
+  const steps = 20;
+  for (let iy = 0; iy <= steps; iy += 1) {
+    for (let ix = 0; ix <= steps; ix += 1) {
+      const hit = hitGlobe(camera, (ix / steps) * 2 - 1, (iy / steps) * 2 - 1);
       if (hit) samples.push(vectorToLonLat(hit));
     }
   }
@@ -127,37 +136,38 @@ function chooseZoom(spanKm: number, widthPx: number, lat: number): number {
   return THREE.MathUtils.clamp(Math.round(zoom), MIN_ZOOM, MAX_ZOOM);
 }
 
+function tileRadius(): number {
+  // One imagery shell keeps neighbouring tile edges on the same sphere.
+  // Parent and child overlap is resolved with polygon offset and render order.
+  return IMAGERY_RADIUS;
+}
+
 function buildTileMesh(z: number, x: number, y: number, material: THREE.Material): THREE.Mesh {
   const n = 2 ** z;
-  // Tile edges are linear in Web Mercator. Latitude has to come back through
-  // the inverse Mercator, otherwise a large low-zoom tile slides off the river.
+  // Integer tile edges are shared by neighbours, so adjacent meshes meet on
+  // the same sphere vertices instead of overlapping and leaving a seam.
   const mercWest = x / n;
   const mercEast = (x + 1) / n;
   const mercNorth = y / n;
   const mercSouth = (y + 1) / n;
-  const mercPadX = (mercEast - mercWest) * TILE_OVERLAP;
-  const mercPadY = (mercSouth - mercNorth) * TILE_OVERLAP;
-  const westMerc = mercWest - mercPadX;
-  const eastMerc = mercEast + mercPadX;
-  const northMerc = mercNorth - mercPadY;
-  const southMerc = mercSouth + mercPadY;
   const divisions = z <= 7 ? 16 : z <= 10 ? 12 : 8;
-  const inset = 0.5 / TILE_PIXELS;
+  const radius = tileRadius();
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
   for (let row = 0; row <= divisions; row += 1) {
-    const mercY = northMerc + (southMerc - northMerc) * (row / divisions);
+    const mercY = mercNorth + (mercSouth - mercNorth) * (row / divisions);
     const lat = mercatorYToLat(mercY);
     for (let col = 0; col <= divisions; col += 1) {
-      const mercX = westMerc + (eastMerc - westMerc) * (col / divisions);
+      const mercX = mercWest + (mercEast - mercWest) * (col / divisions);
       const lon = mercX * 360 - 180;
-      const point = lonLatToVector3(lon, lat, IMAGERY_RADIUS);
+      const point = lonLatToVector3(lon, lat, radius);
       positions.push(point.x, point.y, point.z);
-      const u = THREE.MathUtils.clamp((mercX - mercWest) / (mercEast - mercWest || 1), 0, 1);
-      const vTex = THREE.MathUtils.clamp((mercY - mercNorth) / (mercSouth - mercNorth || 1), 0, 1);
-      // Half-texel inset keeps linear filtering on this tile's edge texels.
-      uvs.push(inset + u * (1 - 2 * inset), inset + (1 - vTex) * (1 - 2 * inset));
+      const u = col / divisions;
+      const vTex = row / divisions;
+      // Full 0..1 UVs with clamp-to-edge so neighbouring tiles meet on the
+      // shared edge texels instead of leaving a filtered gap.
+      uvs.push(u, 1 - vTex);
     }
   }
   for (let row = 0; row < divisions; row += 1) {
@@ -174,6 +184,7 @@ function buildTileMesh(z: number, x: number, y: number, material: THREE.Material
   geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
+  geometry.computeBoundingSphere();
   const mesh = new THREE.Mesh(geometry, material);
   mesh.renderOrder = 0;
   mesh.frustumCulled = true;
@@ -188,10 +199,12 @@ export class SatelliteLayer {
   private active = 0;
   private enabled = false;
   private opacity = 0;
+  private mode: ImageryMode = "auto";
   private wanted = new Set<TileKey>();
   private lastRequest = "";
   tilesRequested = 0;
   tilesLoaded = 0;
+  tilesVisible = 0;
   private anisotropy = 4;
 
   constructor() {
@@ -206,9 +219,25 @@ export class SatelliteLayer {
     this.enabled = enabled;
     if (!enabled) {
       this.opacity = 0;
+      this.tilesVisible = 0;
       this.applyOpacity();
       this.group.visible = false;
     }
+  }
+
+  setMode(mode: ImageryMode): void {
+    this.mode = mode;
+    this.lastRequest = "";
+    if (mode === "map") {
+      this.opacity = 0;
+      this.tilesVisible = 0;
+      this.applyOpacity();
+      this.group.visible = false;
+    }
+  }
+
+  getMode(): ImageryMode {
+    return this.mode;
   }
 
   getOpacity(): number {
@@ -216,31 +245,51 @@ export class SatelliteLayer {
   }
 
   update(camera: THREE.PerspectiveCamera, widthPx: number): void {
-    if (!this.enabled) {
+    if (!this.enabled || this.mode === "map") {
       this.opacity = 0;
+      this.tilesVisible = 0;
       this.group.visible = false;
       return;
     }
     const span = viewSpanKm(camera);
-    this.opacity = imageryOpacityForSpan(span);
+    this.opacity = this.mode === "satellite" ? 1 : imageryOpacityForSpan(span);
     this.group.visible = this.opacity > 0.01;
     this.applyOpacity();
-    if (this.opacity <= 0.01) return;
+    if (this.opacity <= 0.01) {
+      this.tilesVisible = 0;
+      return;
+    }
 
     const bounds = visibleLonLat(camera);
-    if (!bounds) return;
-    const midLat = (bounds.north + bounds.south) / 2;
+    const midLat = bounds ? (bounds.north + bounds.south) / 2 : 20;
     let zoom = chooseZoom(span, widthPx, midLat);
-    let tiles = this.tilesForBounds(bounds, zoom);
-    while (tiles.length > MAX_TILES && zoom > MIN_ZOOM) {
+    if (span > 4000) zoom = Math.min(zoom, 5);
+    const budget = span > 8000 ? WORLD_TILE_BUDGET : MAX_TILES;
+    // A close view spans only a few degrees. Treating that as "wide" used to
+    // enumerate the whole hemisphere, blow the tile budget, and drop to a
+    // stretched low-zoom parent. Hemisphere enumeration is only for world and
+    // mid views, or when the sampled bounds are missing or cross the date line.
+    const lonSpan = bounds ? bounds.east - bounds.west : 360;
+    const wide = span > 1200 || !bounds || lonSpan > 180;
+    const tileBounds = wide ? null : bounds;
+    let tiles = this.tilesForCamera(camera, tileBounds, zoom);
+    while (tiles.length > budget && zoom > MIN_ZOOM) {
       zoom -= 1;
-      tiles = this.tilesForBounds(bounds, zoom);
+      tiles = this.tilesForCamera(camera, tileBounds, zoom);
     }
-    const requestId = `${zoom}:${tiles.map((tile) => `${tile.x},${tile.y}`).join(";")}`;
-    this.wanted = new Set(tiles.map((tile) => tileKey(zoom, tile.x, tile.y)));
-    for (const [key, loaded] of this.tiles) {
-      loaded.mesh.visible = this.wanted.has(key);
+    let baseZoom = Math.min(zoom, 4);
+    let baseTiles = this.tilesForCamera(camera, null, baseZoom);
+    while (baseTiles.length > WORLD_TILE_BUDGET && baseZoom > MIN_ZOOM) {
+      baseZoom -= 1;
+      baseTiles = this.tilesForCamera(camera, null, baseZoom);
     }
+    this.tilesVisible = tiles.length;
+    const requestId = `${baseZoom}/${zoom}:${tiles.map((tile) => `${tile.x},${tile.y}`).join(";")}`;
+    this.wanted = new Set([
+      ...baseTiles.map((tile) => tileKey(baseZoom, tile.x, tile.y)),
+      ...tiles.map((tile) => tileKey(zoom, tile.x, tile.y)),
+    ]);
+    this.syncVisibleTiles();
     if (requestId === this.lastRequest) {
       this.pump();
       this.trimCache();
@@ -248,12 +297,48 @@ export class SatelliteLayer {
     }
     this.lastRequest = requestId;
     this.queue.length = 0;
-    for (const tile of tiles) {
-      const key = tileKey(zoom, tile.x, tile.y);
-      if (!this.tiles.has(key) && !this.pending.has(key)) this.queue.push({ z: zoom, ...tile });
+    for (const tile of [...baseTiles.map((entry) => ({ z: baseZoom, ...entry })), ...tiles.map((entry) => ({ z: zoom, ...entry }))]) {
+      const key = tileKey(tile.z, tile.x, tile.y);
+      if (!this.tiles.has(key) && !this.pending.has(key)) this.queue.push(tile);
     }
     this.pump();
     this.trimCache();
+  }
+
+  private syncVisibleTiles(): void {
+    const visible = new Set<TileKey>();
+    const detailReady = [...this.wanted].every((key) => {
+      const zoom = Number(key.split("/")[0]);
+      return zoom <= 4 || this.tiles.has(key);
+    });
+    for (const key of this.wanted) {
+      const zoom = Number(key.split("/")[0]);
+      // The coarse base stays up until every requested detail tile is loaded.
+      if (detailReady && zoom <= 4 && [...this.wanted].some((entry) => Number(entry.split("/")[0]) > 4)) {
+        continue;
+      }
+      if (this.tiles.has(key)) {
+        visible.add(key);
+        continue;
+      }
+      let parent = parentTileKey(key);
+      while (parent) {
+        if (this.tiles.has(parent)) {
+          visible.add(parent);
+          break;
+        }
+        parent = parentTileKey(parent);
+      }
+    }
+    // Keep the previous coverage until the replacement tiles have arrived.
+    if (visible.size === 0) {
+      for (const [key, loaded] of this.tiles) {
+        if (loaded.mesh.visible) visible.add(key);
+      }
+    }
+    for (const [key, loaded] of this.tiles) {
+      loaded.mesh.visible = visible.has(key);
+    }
   }
 
   dispose(): void {
@@ -268,18 +353,70 @@ export class SatelliteLayer {
     this.pending.clear();
   }
 
+  private tilesForCamera(
+    camera: THREE.PerspectiveCamera,
+    bounds: { west: number; east: number; south: number; north: number } | null,
+    zoom: number,
+  ): { x: number; y: number }[] {
+    const candidates = bounds ? this.tilesForBounds(bounds, zoom) : this.allTiles(zoom);
+    const visible = candidates.filter((tile) => this.tileFacesCamera(camera, zoom, tile.x, tile.y));
+    if (visible.length > 0) return visible;
+    return this.allTiles(zoom).filter((tile) => this.tileFacesCamera(camera, zoom, tile.x, tile.y));
+  }
+
+  private allTiles(zoom: number): { x: number; y: number }[] {
+    const n = 2 ** zoom;
+    const tiles: { x: number; y: number }[] = [];
+    for (let x = 0; x < n; x += 1) {
+      for (let y = 0; y < n; y += 1) tiles.push({ x, y });
+    }
+    return tiles;
+  }
+
+  private tileFacesCamera(camera: THREE.PerspectiveCamera, zoom: number, x: number, y: number): boolean {
+    const n = 2 ** zoom;
+    const cameraDir = camera.position.clone().normalize();
+    const samples: [number, number][] = [
+      [x + 0.5, y + 0.5],
+      [x, y],
+      [x + 1, y],
+      [x, y + 1],
+      [x + 1, y + 1],
+    ];
+    for (const [tx, ty] of samples) {
+      const lon = (tx / n) * 360 - 180;
+      const lat = mercatorYToLat(Math.min(0.999, Math.max(0.001, ty / n)));
+      const point = lonLatToVector3(lon, lat, 1).normalize();
+      if (point.dot(cameraDir) > 0.02) return true;
+    }
+    return false;
+  }
+
   private tilesForBounds(
     bounds: { west: number; east: number; south: number; north: number },
     zoom: number,
   ): { x: number; y: number }[] {
-    const x0 = lonToTileX(bounds.west, zoom);
-    const x1 = lonToTileX(bounds.east, zoom);
+    const ranges =
+      bounds.west <= bounds.east
+        ? [[bounds.west, bounds.east]]
+        : [
+            [bounds.west, 180],
+            [-180, bounds.east],
+          ];
     const y0 = latToTileY(bounds.north, zoom);
     const y1 = latToTileY(bounds.south, zoom);
     const tiles: { x: number; y: number }[] = [];
-    for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x += 1) {
-      for (let y = Math.min(y0, y1); y <= Math.max(y0, y1); y += 1) {
-        tiles.push({ x, y });
+    const seen = new Set<string>();
+    for (const [west, east] of ranges) {
+      const x0 = lonToTileX(west, zoom);
+      const x1 = lonToTileX(east, zoom);
+      for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x += 1) {
+        for (let y = Math.min(y0, y1); y <= Math.max(y0, y1); y += 1) {
+          const key = `${x},${y}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          tiles.push({ x, y });
+        }
       }
     }
     return tiles;
@@ -297,6 +434,7 @@ export class SatelliteLayer {
       void this.loadTile(next.z, next.x, next.y).finally(() => {
         this.pending.delete(key);
         this.active -= 1;
+        this.syncVisibleTiles();
         this.pump();
       });
     }
@@ -313,9 +451,12 @@ export class SatelliteLayer {
       texture.wrapS = THREE.ClampToEdgeWrapping;
       texture.wrapT = THREE.ClampToEdgeWrapping;
       texture.anisotropy = this.anisotropy;
-      texture.generateMipmaps = true;
-      texture.minFilter = THREE.LinearMipmapLinearFilter;
+      // Tile mipmaps blend across the clamped edge and print a grid. Linear
+      // filtering with clamp-to-edge keeps neighbouring tiles matched.
+      texture.generateMipmaps = false;
+      texture.minFilter = THREE.LinearFilter;
       texture.magFilter = THREE.LinearFilter;
+      texture.premultiplyAlpha = false;
       texture.needsUpdate = true;
       if (!this.enabled) {
         texture.dispose();
@@ -326,12 +467,19 @@ export class SatelliteLayer {
         transparent: true,
         opacity: this.opacity,
         depthWrite: false,
+        premultipliedAlpha: false,
       });
+      material.polygonOffset = true;
+      material.polygonOffsetFactor = -z;
+      material.polygonOffsetUnits = -z;
       const mesh = buildTileMesh(z, x, y, material);
-      mesh.visible = this.wanted.has(tileKey(z, x, y));
+      mesh.renderOrder = z;
+      this.syncVisibleTiles();
+      mesh.visible = mesh.visible || this.wanted.has(tileKey(z, x, y));
       this.group.add(mesh);
       this.tiles.set(tileKey(z, x, y), { mesh, texture });
       this.tilesLoaded += 1;
+      this.syncVisibleTiles();
     } catch {
       // A failed tile stays absent; the wireframe remains visible underneath.
     }
@@ -340,14 +488,14 @@ export class SatelliteLayer {
   private trimCache(): void {
     if (this.tiles.size <= TILE_CACHE) return;
     for (const [key, loaded] of this.tiles) {
-      if (this.wanted.has(key) || this.pending.has(key)) continue;
+      if (this.wanted.has(key) || this.pending.has(key) || loaded.mesh.visible) continue;
       this.group.remove(loaded.mesh);
       loaded.mesh.geometry.dispose();
       loaded.texture.dispose();
       const material = loaded.mesh.material;
       if (!Array.isArray(material)) material.dispose();
       this.tiles.delete(key);
-      if (this.tiles.size <= MAX_TILES) break;
+      if (this.tiles.size <= TILE_CACHE) break;
     }
   }
 

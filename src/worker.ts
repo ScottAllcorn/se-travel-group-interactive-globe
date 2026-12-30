@@ -379,5 +379,6 @@ async function proxyImageryTile(
     if (value) headers.set(name, value);
   }
   if (!headers.has("content-type")) headers.set("content-type", "image/jpeg");
+  if (!headers.has("cache-control")) headers.set("Cache-Control", "private, max-age=86400");
   return new Response(upstream.body, { status: 200, headers });
 }

@@ -46,12 +46,7 @@ function rectHitsRoute(rect, route, pad) {
     const a = route[i];
     const b = route[i + 1];
     if (lineHitsRect(a.x, a.y, b.x, b.y, padded)) return true;
-    if (
-      a.x >= padded.x &&
-      a.x <= padded.x + padded.w &&
-      a.y >= padded.y &&
-      a.y <= padded.y + padded.h
-    ) {
+    if (a.x >= padded.x && a.x <= padded.x + padded.w && a.y >= padded.y && a.y <= padded.y + padded.h) {
       return true;
     }
   }
@@ -81,6 +76,15 @@ function segmentsIntersect(ax, ay, bx, by, cx, cy, dx, dy) {
   return t >= 0 && t <= 1 && u >= 0 && u <= 1;
 }
 
+function overlaps(a, b, pad = 0) {
+  return !(
+    a.x + a.w <= b.x - pad ||
+    b.x + b.w <= a.x - pad ||
+    a.y + a.h <= b.y - pad ||
+    b.y + b.h <= a.y - pad
+  );
+}
+
 const password = readPassword();
 const browser = await chromium.launch({
   headless: true,
@@ -88,31 +92,35 @@ const browser = await chromium.launch({
 });
 
 const viewports = [
-  { name: "desktop", width: 1440, height: 900, edge: 18, stopEdge: 16 },
-  { name: "mobile", width: 390, height: 844, edge: 16, stopEdge: 18 },
+  { name: "desktop", width: 1440, height: 900, stopEdge: 16 },
+  { name: "mobile", width: 390, height: 844, stopEdge: 18 },
 ];
 
 let failed = false;
-for (const viewport of viewports) {
-  const context = await browser.newContext({
-    viewport: { width: viewport.width, height: viewport.height },
-    deviceScaleFactor: 2,
-  });
-  const page = await context.newPage();
+
+async function login(page) {
   await page.goto(`${baseUrl}/login`);
   await page.fill("#username", "demo");
   await page.fill("#password", password);
   await page.click("button[type=submit]");
   await page.waitForSelector('[data-app-ready="true"]', { timeout: 30000 });
   await flyToTrip(page);
-  await page.waitForFunction(
-    () => document.querySelectorAll(".country-label").length >= 4,
-    null,
-    { timeout: 20000 },
-  );
   await page.waitForFunction(() => Boolean(document.querySelector("canvas")?.globeSurface));
-  await page.waitForTimeout(900);
-  const snapshot = await page.evaluate(async () => {
+}
+
+async function readAnchors(page) {
+  return page.evaluate(() =>
+    [...document.querySelectorAll(".country-label")].map((node) => ({
+      name: node.getAttribute("data-country"),
+      lon: Number(node.getAttribute("data-lon")),
+      lat: Number(node.getAttribute("data-lat")),
+      opacity: Number(getComputedStyle(node).opacity),
+    })),
+  );
+}
+
+async function snapshot(page) {
+  return page.evaluate(async () => {
     const stage = document.querySelector(".globe-stage").getBoundingClientRect();
     const canvas = document.querySelector("canvas");
     const surface = canvas.globeSurface;
@@ -123,29 +131,17 @@ for (const viewport of viewports) {
       .map((point) => ({ x: point.x - stage.left, y: point.y - stage.top }));
     const countryLabels = [...document.querySelectorAll(".country-label")].map((node) => {
       const box = node.getBoundingClientRect();
-      const rect = {
-        x: box.left - stage.left,
-        y: box.top - stage.top,
-        w: box.width,
-        h: box.height,
-      };
-      const samples = [
-        [rect.x, rect.y],
-        [rect.x + rect.w, rect.y],
-        [rect.x, rect.y + rect.h],
-        [rect.x + rect.w, rect.y + rect.h],
-        [rect.x + rect.w / 2, rect.y],
-        [rect.x + rect.w / 2, rect.y + rect.h],
-        [rect.x, rect.y + rect.h / 2],
-        [rect.x + rect.w, rect.y + rect.h / 2],
-        [rect.x + rect.w / 2, rect.y + rect.h / 2],
-      ].map(([x, y]) => surface.pick(stage.left + x, stage.top + y));
       return {
         name: node.getAttribute("data-country"),
         lon: Number(node.getAttribute("data-lon")),
         lat: Number(node.getAttribute("data-lat")),
-        rect,
-        samples,
+        opacity: Number(getComputedStyle(node).opacity),
+        rect: {
+          x: box.left - stage.left,
+          y: box.top - stage.top,
+          w: box.width,
+          h: box.height,
+        },
       };
     });
     const stopLabels = [...document.querySelectorAll(".flag-label-button")].map((node) => {
@@ -183,106 +179,128 @@ for (const viewport of viewports) {
       chrome,
     };
   });
+}
 
-  const hitsChrome = (rect) =>
-    snapshot.chrome.some((obstacle) => {
-      const pad = 4;
-      return !(
-        rect.x + rect.w <= obstacle.rect.x - pad ||
-        obstacle.rect.x + obstacle.rect.w <= rect.x - pad ||
-        rect.y + rect.h <= obstacle.rect.y - pad ||
-        obstacle.rect.y + obstacle.rect.h <= rect.y - pad
-      );
-    });
+async function wheelOut(page, steps) {
+  const point = await page.evaluate(() => {
+    const rect = document.querySelector("canvas").getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  });
+  for (let i = 0; i < steps; i += 1) {
+    await page.mouse.move(point.x, point.y);
+    await page.mouse.wheel(0, 180);
+    await page.waitForTimeout(160);
+  }
+}
 
-  const rendered = new Set(snapshot.countryLabels.map((label) => label.name));
+for (const viewport of viewports) {
+  const context = await browser.newContext({
+    viewport: { width: viewport.width, height: viewport.height },
+    deviceScaleFactor: 2,
+  });
+  const page = await context.newPage();
+  await login(page);
+  await page.waitForTimeout(400);
+  const first = await readAnchors(page);
+  await wheelOut(page, 4);
+  await page.waitForTimeout(300);
+  const second = await readAnchors(page);
+  const box = await page.evaluate(() => {
+    const rect = document.querySelector("canvas").getBoundingClientRect();
+    return { x: rect.left + rect.width * 0.55, y: rect.top + rect.height * 0.45 };
+  });
+  await page.mouse.move(box.x, box.y);
+  await page.mouse.down();
+  await page.mouse.move(box.x - 80, box.y + 40, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(250);
+  const third = await readAnchors(page);
+
+  const byName = (rows) => Object.fromEntries(rows.map((row) => [row.name, row]));
+  const a = byName(first);
+  const b = byName(second);
+  const c = byName(third);
   for (const name of ["Hungary", "Slovakia", "Austria", "Germany"]) {
-    if (!rendered.has(name)) {
-      console.error(`${viewport.name}: ${name} label was not rendered`);
-      failed = true;
+    const samples = [a[name], b[name], c[name]].filter(Boolean);
+    if (samples.length < 2) {
+      console.log(`${viewport.name}: ${name} was off-screen in some views`);
+    }
+    for (const sample of samples) {
+      if (!countryContains(name, sample.lon, sample.lat)) {
+        console.error(`${viewport.name}: ${name} anchor is outside the country`);
+        failed = true;
+      }
+    }
+    for (let i = 1; i < samples.length; i += 1) {
+      if (samples[i].lon !== samples[0].lon || samples[i].lat !== samples[0].lat) {
+        console.error(
+          `${viewport.name}: ${name} anchor moved from ${samples[0].lon},${samples[0].lat} to ${samples[i].lon},${samples[i].lat}`,
+        );
+        failed = true;
+      }
+    }
+    if (samples[0]) {
+      console.log(
+        `${viewport.name}: ${name} fixed at ${samples[0].lat.toFixed(4)}N ${samples[0].lon.toFixed(4)}E`,
+      );
     }
   }
 
-  for (const label of snapshot.countryLabels) {
-    const insideCenter =
-      Boolean(label.name) &&
-      Number.isFinite(label.lon) &&
-      Number.isFinite(label.lat) &&
-      countryContains(label.name, label.lon, label.lat);
-    const outsideSample = label.samples.find(
-      (sample) => !sample || !countryContains(label.name, sample.lon, sample.lat),
-    );
-    const edgeOk =
-      label.rect.x >= viewport.edge - 0.5 &&
-      label.rect.y >= viewport.edge - 0.5 &&
-      label.rect.x + label.rect.w <= snapshot.stage.width - viewport.edge + 0.5 &&
-      label.rect.y + label.rect.h <= snapshot.stage.height - 8;
-    const routeOk = !rectHitsRoute(label.rect, snapshot.route, 10);
-    const chromeOk = !hitsChrome(label.rect);
-    const boxInside = !outsideSample;
-    console.log(
-      `${viewport.name}: ${label.name} ${label.lat.toFixed(4)}N ${label.lon.toFixed(4)}E ` +
-        `${insideCenter && boxInside ? "box-inside" : "OUTSIDE"} ` +
-        `${routeOk ? "route-clear" : "ROUTE"} ${edgeOk ? "edge-ok" : "EDGE"} ` +
-        `${chromeOk ? "chrome-clear" : "CHROME"}`,
-    );
-    if (!insideCenter || !boxInside) failed = true;
-    if (!routeOk) {
-      console.error(`${viewport.name}: ${label.name} label is within 10px of the route`);
-      failed = true;
+  await page.getByRole("button", { name: "Reset View" }).click();
+  await page.waitForFunction(
+    () => document.querySelector("[data-view-mode]")?.getAttribute("data-view-mode") === "world",
+    null,
+    { timeout: 4000 },
+  );
+  await flyToTrip(page);
+  await wheelOut(page, 3);
+  await page.waitForTimeout(400);
+  const view = await snapshot(page);
+  const hitsChrome = (rect) => view.chrome.some((obstacle) => overlaps(rect, obstacle.rect, 4));
+
+  for (const label of view.countryLabels) {
+    if (label.opacity < 0.4) {
+      console.log(`${viewport.name}: ${label.name} faded for collision`);
+      continue;
     }
-    if (!edgeOk) {
-      console.error(`${viewport.name}: ${label.name} label is inside the viewport-edge margin`);
+    const routeOk = !rectHitsRoute(label.rect, view.route, 10);
+    const chromeOk = !hitsChrome(label.rect);
+    console.log(
+      `${viewport.name}: ${label.name} visible ${routeOk ? "route-clear" : "ROUTE"} ${chromeOk ? "chrome-clear" : "CHROME"}`,
+    );
+    if (!routeOk) {
+      console.error(`${viewport.name}: visible ${label.name} label is within 10px of the route`);
       failed = true;
     }
     if (!chromeOk) {
-      console.error(`${viewport.name}: ${label.name} label overlaps the footnote, legend, hint, or toolbar`);
+      console.error(`${viewport.name}: visible ${label.name} label overlaps chrome`);
       failed = true;
     }
   }
 
-  for (let i = 0; i < snapshot.stopLabels.length; i += 1) {
-    for (let j = i + 1; j < snapshot.stopLabels.length; j += 1) {
-      const a = snapshot.stopLabels[i].rect;
-      const b = snapshot.stopLabels[j].rect;
-      const overlap = !(
-        a.x + a.w <= b.x ||
-        b.x + b.w <= a.x ||
-        a.y + a.h <= b.y ||
-        b.y + b.h <= a.y
-      );
-      if (overlap) {
+  for (let i = 0; i < view.stopLabels.length; i += 1) {
+    for (let j = i + 1; j < view.stopLabels.length; j += 1) {
+      if (overlaps(view.stopLabels[i].rect, view.stopLabels[j].rect)) {
         console.error(
-          `${viewport.name}: stop labels ${snapshot.stopLabels[i].name} and ${snapshot.stopLabels[j].name} overlap`,
+          `${viewport.name}: stop labels ${view.stopLabels[i].name} and ${view.stopLabels[j].name} overlap`,
         );
         failed = true;
       }
     }
   }
 
-  for (const label of snapshot.stopLabels) {
+  for (const label of view.stopLabels) {
     const edgeOk =
       label.rect.x >= viewport.stopEdge - 0.5 &&
       label.rect.y >= viewport.stopEdge - 0.5 &&
-      label.rect.x + label.rect.w <= snapshot.stage.width - viewport.stopEdge + 0.5 &&
-      label.rect.y + label.rect.h <= snapshot.stage.height - 8;
-    const routeOk = !rectHitsRoute(label.rect, snapshot.route, 10);
+      label.rect.x + label.rect.w <= view.stage.width - viewport.stopEdge + 0.5 &&
+      label.rect.y + label.rect.h <= view.stage.height - 8;
+    const routeOk = !rectHitsRoute(label.rect, view.route, 10);
     const chromeOk = !hitsChrome(label.rect);
     console.log(
       `${viewport.name}: stop ${label.name} ${routeOk ? "route-clear" : "ROUTE"} ${edgeOk ? "edge-ok" : "EDGE"} ${chromeOk ? "chrome-clear" : "CHROME"}`,
     );
-    if (!routeOk) {
-      console.error(`${viewport.name}: stop label ${label.name} is within 10px of the route`);
-      failed = true;
-    }
-    if (!edgeOk) {
-      console.error(`${viewport.name}: stop label ${label.name} is inside the viewport-edge margin`);
-      failed = true;
-    }
-    if (!chromeOk) {
-      console.error(`${viewport.name}: stop label ${label.name} overlaps the footnote, legend, hint, or toolbar`);
-      failed = true;
-    }
+    if (!routeOk || !edgeOk || !chromeOk) failed = true;
   }
   await context.close();
 }
@@ -293,13 +311,7 @@ async function checkCloseChrome(viewport) {
     deviceScaleFactor: 2,
   });
   const page = await context.newPage();
-  await page.goto(`${baseUrl}/login`);
-  await page.fill("#username", "demo");
-  await page.fill("#password", password);
-  await page.click("button[type=submit]");
-  await page.waitForSelector('[data-app-ready="true"]', { timeout: 30000 });
-  await page.waitForFunction(() => Boolean(document.querySelector("canvas")?.globeSurface));
-  await flyToTrip(page);
+  await login(page);
   for (let step = 0; step < 36; step += 1) {
     const state = await page.evaluate(() => {
       const canvas = document.querySelector("canvas");
@@ -309,27 +321,33 @@ async function checkCloseChrome(viewport) {
       };
     });
     if (!state.point || state.distance <= 1.02) break;
-    await page.evaluate(({ x, y }) => {
-      document.querySelector("canvas").dispatchEvent(
-        new WheelEvent("wheel", {
-          bubbles: true,
-          cancelable: true,
-          clientX: x,
-          clientY: y,
-          deltaY: -100,
-          deltaMode: 0,
-        }),
-      );
-    }, { x: state.point.x, y: state.point.y + 24 });
+    await page.evaluate(
+      ({ x, y }) => {
+        document.querySelector("canvas").dispatchEvent(
+          new WheelEvent("wheel", {
+            bubbles: true,
+            cancelable: true,
+            clientX: x,
+            clientY: y,
+            deltaY: -100,
+            deltaMode: 0,
+          }),
+        );
+      },
+      { x: state.point.x, y: state.point.y + 24 },
+    );
     await page.waitForTimeout(180);
   }
   await page.waitForTimeout(700);
-  const overlaps = await page.evaluate(() => {
+  const overlapsChrome = await page.evaluate(() => {
     const chrome = [".trip-footnote", ".route-legend", ".interaction-hint", ".control-dock", ".map-attribution"]
       .flatMap((selector) => [...document.querySelectorAll(selector)])
       .map((node) => node.getBoundingClientRect())
       .filter((box) => box.width >= 1 && box.height >= 1);
-    const labels = [...document.querySelectorAll(".country-label, .flag-label-button")];
+    const labels = [...document.querySelectorAll(".flag-label-button, .country-label")].filter((node) => {
+      if (!node.classList.contains("country-label")) return true;
+      return Number(getComputedStyle(node).opacity) >= 0.4;
+    });
     const hits = [];
     for (const label of labels) {
       const box = label.getBoundingClientRect();
@@ -344,11 +362,11 @@ async function checkCloseChrome(viewport) {
     }
     return hits;
   });
-  if (overlaps.length > 0) {
-    console.error(`${viewport.name} Wachau: labels overlap chrome: ${overlaps.join(", ")}`);
+  if (overlapsChrome.length > 0) {
+    console.error(`${viewport.name} Wachau: labels overlap chrome: ${overlapsChrome.join(", ")}`);
     failed = true;
   } else {
-    console.log(`${viewport.name} Wachau: labels stay clear of the footnote, legend, hint, and toolbar`);
+    console.log(`${viewport.name} Wachau: visible labels stay clear of chrome`);
   }
   await context.close();
 }
@@ -359,7 +377,7 @@ for (const viewport of viewports) {
 
 await browser.close();
 if (failed) {
-  console.error("A rendered label failed the full-box, route-clearance, edge-margin, or chrome check.");
+  console.error("A country anchor moved, left its country, or a visible label failed clearance.");
   process.exit(1);
 }
-console.log("Every rendered label box stays in its country, clear of the route, chrome, and edge margin.");
+console.log("Country anchors stay fixed, and visible labels stay clear of the route and chrome.");

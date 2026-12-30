@@ -14,8 +14,12 @@ export async function flyToTrip(page) {
     null,
     { timeout: 8000 },
   );
-  await page.waitForFunction(() => document.querySelectorAll(".flag-pin-button").length >= 1, null, {
-    timeout: 8000,
-  });
+  await page.waitForFunction(
+    () =>
+      document.querySelectorAll(".flag-pin-button").length >= 1 ||
+      document.querySelectorAll(".flag-cluster").length >= 1,
+    null,
+    { timeout: 8000 },
+  );
   await page.waitForTimeout(250);
 }

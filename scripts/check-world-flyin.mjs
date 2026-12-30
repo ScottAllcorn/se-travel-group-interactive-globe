@@ -60,7 +60,7 @@ for (const viewport of [
       lod: canvas.dataset.lineLod || "",
       cta: cta?.textContent || "",
       hint: Boolean(hint),
-      budapest: canvas.globeSurface.project(19.042168, 47.505601),
+      budapest: canvas.globeSurface.project(19.049199, 47.490694),
     };
   });
   console.log(
@@ -105,7 +105,7 @@ for (const viewport of [
   if (maxCells > 8192) fail(`${viewport.name}: fly-in route index grew to ${maxCells} cells`);
   const framed = await page.evaluate(() => {
     const canvas = document.querySelector("canvas");
-    const point = canvas.globeSurface.project(19.042168, 47.505601);
+    const point = canvas.globeSurface.project(19.049199, 47.490694);
     const rect = canvas.getBoundingClientRect();
     return {
       mode: document.querySelector("[data-view-mode]")?.getAttribute("data-view-mode"),
@@ -134,7 +134,7 @@ for (const viewport of [
   }
   if (!framed.budapestOnScreen) fail(`${viewport.name}: Budapest was not on screen after fly-in`);
   if (framed.cta) fail(`${viewport.name}: vacation button stayed visible after fly-in`);
-  if (framed.hint !== "Zoom In For Satellite View") {
+  if (framed.hint !== "Use Satellite View For Imagery") {
     fail(`${viewport.name}: satellite hint missing after fly-in`);
   }
   if (framed.flags < 7) fail(`${viewport.name}: expected flags after fly-in, saw ${framed.flags}`);
@@ -187,7 +187,7 @@ for (const viewport of [
   await flyToTrip(page);
   const preview = await page.evaluate(() => {
     const canvas = document.querySelector("canvas");
-    const point = canvas.globeSurface.project(19.042168, 47.505601);
+    const point = canvas.globeSurface.project(19.049199, 47.490694);
     const rect = canvas.getBoundingClientRect();
     return {
       mode: document.querySelector("[data-view-mode]")?.getAttribute("data-view-mode"),

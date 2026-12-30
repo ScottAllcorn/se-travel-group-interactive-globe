@@ -132,25 +132,6 @@ function contains(country: CountryShape, lon: number, lat: number): boolean {
   return country.polygons.some((polygon) => pointInPolygon(lon, lat, polygon));
 }
 
-function offsetInsideCountry(
-  country: CountryShape,
-  sample: RouteSample,
-): LonLat {
-  const dx = sample.next[0] - sample.prev[0];
-  const dy = sample.next[1] - sample.prev[1];
-  const length = Math.hypot(dx, dy) || 1;
-  const nx = -dy / length;
-  const ny = dx / length;
-  for (const distance of [0.16, 0.26, 0.38, 0.1, 0.5]) {
-    for (const sign of [1, -1]) {
-      const lon = sample.lon + nx * sign * distance;
-      const lat = sample.lat + ny * sign * distance;
-      if (contains(country, lon, lat)) return [lon, lat];
-    }
-  }
-  return [sample.lon, sample.lat];
-}
-
 function segmentDistance(
   lon: number,
   lat: number,
@@ -179,39 +160,70 @@ function boundaryDistance(country: CountryShape, lon: number, lat: number): numb
   return min;
 }
 
-function routeFocusBox(samples: RouteSample[]): [number, number, number, number] {
+function ringArea(ring: LonLat[]): number {
+  let area = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
+    area += ring[j][0] * ring[i][1] - ring[i][0] * ring[j][1];
+  }
+  return Math.abs(area) / 2;
+}
+
+function largestPolygon(country: CountryShape): CountryPolygon | null {
+  let best: CountryPolygon | null = null;
+  let bestArea = -1;
+  for (const polygon of country.polygons) {
+    if (!polygon[0]?.length) continue;
+    const area = ringArea(polygon[0]);
+    if (area > bestArea) {
+      bestArea = area;
+      best = polygon;
+    }
+  }
+  return best;
+}
+
+function polygonBbox(polygon: CountryPolygon): [number, number, number, number] {
   let minLon = Number.POSITIVE_INFINITY;
   let minLat = Number.POSITIVE_INFINITY;
   let maxLon = Number.NEGATIVE_INFINITY;
   let maxLat = Number.NEGATIVE_INFINITY;
-  for (const sample of samples) {
-    minLon = Math.min(minLon, sample.lon);
-    minLat = Math.min(minLat, sample.lat);
-    maxLon = Math.max(maxLon, sample.lon);
-    maxLat = Math.max(maxLat, sample.lat);
+  for (const [lon, lat] of polygon[0] ?? []) {
+    minLon = Math.min(minLon, lon);
+    minLat = Math.min(minLat, lat);
+    maxLon = Math.max(maxLon, lon);
+    maxLat = Math.max(maxLat, lat);
   }
-  const pad = 2.6;
-  return [minLon - pad, minLat - pad, maxLon + pad, maxLat + pad];
+  return [minLon, minLat, maxLon, maxLat];
 }
 
-function poleOfInaccessibility(
-  country: CountryShape,
-  focus: [number, number, number, number],
-): LonLat | null {
+function pointInCountryPolygon(lon: number, lat: number, polygon: CountryPolygon): boolean {
+  return pointInPolygon(lon, lat, polygon);
+}
+
+function polygonBoundaryDistance(polygon: CountryPolygon, lon: number, lat: number): number {
+  let min = Number.POSITIVE_INFINITY;
+  for (const ring of polygon) {
+    for (let i = 0; i < ring.length - 1; i += 1) {
+      min = Math.min(min, segmentDistance(lon, lat, ring[i], ring[i + 1]));
+    }
+  }
+  return min;
+}
+
+/** Pole of inaccessibility of one polygon: an interior point farthest from the border. */
+function poleOfInaccessibility(polygon: CountryPolygon): LonLat | null {
+  const box = polygonBbox(polygon);
   let best: LonLat | null = null;
   let bestDistance = -1;
-  const search = (
-    box: [number, number, number, number],
-    steps: number,
-  ) => {
-    const lonStep = (box[2] - box[0]) / steps;
-    const latStep = (box[3] - box[1]) / steps;
+  const search = (searchBox: [number, number, number, number], steps: number) => {
+    const lonStep = (searchBox[2] - searchBox[0]) / steps;
+    const latStep = (searchBox[3] - searchBox[1]) / steps;
     for (let row = 0; row <= steps; row += 1) {
       for (let col = 0; col <= steps; col += 1) {
-        const lon = box[0] + col * lonStep;
-        const lat = box[1] + row * latStep;
-        if (!contains(country, lon, lat)) continue;
-        const distance = boundaryDistance(country, lon, lat);
+        const lon = searchBox[0] + col * lonStep;
+        const lat = searchBox[1] + row * latStep;
+        if (!pointInCountryPolygon(lon, lat, polygon)) continue;
+        const distance = polygonBoundaryDistance(polygon, lon, lat);
         if (distance > bestDistance) {
           bestDistance = distance;
           best = [lon, lat];
@@ -220,132 +232,21 @@ function poleOfInaccessibility(
     }
   };
 
-  search(focus, 16);
+  search(box, 28);
   if (!best) return null;
-  for (let pass = 0; pass < 3; pass += 1) {
-    const span = 0.18 / (pass + 1);
-    search(
-      [best[0] - span, best[1] - span, best[0] + span, best[1] + span],
-      8,
-    );
+  for (let pass = 0; pass < 5; pass += 1) {
+    const span = Math.max(box[2] - box[0], box[3] - box[1]) * 0.12 / (pass + 1);
+    search([best[0] - span, best[1] - span, best[0] + span, best[1] + span], 10);
   }
   return best;
 }
 
-function addCandidate(
-  candidates: CountryCandidate[],
-  seen: Set<string>,
-  country: CountryShape,
-  lon: number,
-  lat: number,
-): void {
-  if (!contains(country, lon, lat)) return;
-  // Keep candidate centers far enough inland that a full label box can stay
-  // inside the country instead of only the center point.
-  if (boundaryDistance(country, lon, lat) < 0.03) return;
-  const key = `${lon.toFixed(4)},${lat.toFixed(4)}`;
-  if (seen.has(key)) return;
-  seen.add(key);
-  candidates.push({ lon, lat });
-}
-
-function countryCandidates(
-  country: CountryShape,
-  samples: RouteSample[],
-  preferred: LonLat,
-): CountryCandidate[] {
-  const candidates: CountryCandidate[] = [];
-  const seen = new Set<string>();
-  addCandidate(candidates, seen, country, preferred[0], preferred[1]);
-
-  const focus = routeFocusBox(samples);
-  const pole = poleOfInaccessibility(country, focus);
-  if (pole) addCandidate(candidates, seen, country, pole[0], pole[1]);
-
-  const stride = Math.max(1, Math.floor(samples.length / 10));
-  for (let i = 0; i < samples.length; i += stride) {
-    const sample = samples[i];
-    const dx = sample.next[0] - sample.prev[0];
-    const dy = sample.next[1] - sample.prev[1];
-    const length = Math.hypot(dx, dy) || 1;
-    const nx = -dy / length;
-    const ny = dx / length;
-    for (const distance of [0.08, 0.16, 0.28, 0.42, 0.62, 0.86, 1.15, 1.5, 1.9]) {
-      for (const sign of [1, -1]) {
-        addCandidate(
-          candidates,
-          seen,
-          country,
-          sample.lon + nx * sign * distance,
-          sample.lat + ny * sign * distance,
-        );
-      }
-    }
-  }
-
-  const denseStride = Math.max(1, Math.floor(samples.length / 6));
-  for (let i = 0; i < samples.length; i += denseStride) {
-    const sample = samples[i];
-    for (let dLat = -0.72; dLat <= 0.72; dLat += 0.08) {
-      for (let dLon = -0.72; dLon <= 0.72; dLon += 0.08) {
-        if (Math.hypot(dLon, dLat) > 0.78) continue;
-        addCandidate(candidates, seen, country, sample.lon + dLon, sample.lat + dLat);
-      }
-    }
-  }
-
-  const lonStep = Math.max(0.1, (focus[2] - focus[0]) / 12);
-  const latStep = Math.max(0.1, (focus[3] - focus[1]) / 12);
-  const grid: { lon: number; lat: number; distance: number }[] = [];
-  for (let lat = focus[1]; lat <= focus[3]; lat += latStep) {
-    for (let lon = focus[0]; lon <= focus[2]; lon += lonStep) {
-      if (!contains(country, lon, lat)) continue;
-      grid.push({
-        lon,
-        lat,
-        distance: Math.hypot(lon - preferred[0], lat - preferred[1]),
-      });
-    }
-  }
-  grid.sort((a, b) => a.distance - b.distance);
-  for (const point of grid) {
-    addCandidate(candidates, seen, country, point.lon, point.lat);
-  }
-
-  for (const distance of [1.05, 1.4, 1.8, 2.2, 2.6, 3.1]) {
-    for (let step = 0; step < 16; step += 1) {
-      const angle = (step / 16) * Math.PI * 2;
-      addCandidate(
-        candidates,
-        seen,
-        country,
-        preferred[0] + Math.cos(angle) * distance,
-        preferred[1] + Math.sin(angle) * distance,
-      );
-    }
-  }
-
-  // Narrow border countries can be covered by stop labels on a small screen.
-  // Extra inland samples give the label a free in-country spot away from the river.
-  const inlandStride = Math.max(1, Math.floor(samples.length / 8));
-  for (let i = 0; i < samples.length; i += inlandStride) {
-    const sample = samples[i];
-    for (const dLat of [0.35, 0.55, 0.8, 1.1, 1.45, 1.8, 2.2]) {
-      for (const dLon of [-1.4, -0.9, -0.45, 0, 0.45, 0.9, 1.4]) {
-        addCandidate(candidates, seen, country, sample.lon + dLon, sample.lat + dLat);
-        addCandidate(candidates, seen, country, sample.lon + dLon, sample.lat - dLat);
-      }
-    }
-  }
-
-  const spaced: CountryCandidate[] = [];
-  for (const candidate of candidates) {
-    const separated = spaced.every(
-      (other) => Math.hypot(other.lon - candidate.lon, other.lat - candidate.lat) >= 0.045,
-    );
-    if (separated) spaced.push(candidate);
-  }
-  return spaced;
+export function borderDistanceKm(atlas: CountryAtlas, name: string, lon: number, lat: number): number {
+  const country = atlas.countries.find((entry) => entry.name === name);
+  if (!country) return 0;
+  const degrees = boundaryDistance(country, lon, lat);
+  const kmPerDeg = 111.32 * Math.cos((lat * Math.PI) / 180);
+  return degrees * Math.max(kmPerDeg, 40);
 }
 
 export function countriesAlongTrip(
@@ -354,28 +255,25 @@ export function countriesAlongTrip(
   stops: LonLat[],
 ): CountryLabelAnchor[] {
   const samples = densifyRoute(route, stops);
-  const hits = new Map<string, { country: CountryShape; samples: RouteSample[] }>();
+  const hits = new Map<string, CountryShape>();
 
   for (const sample of samples) {
     const country = countryAt(atlas, sample.lon, sample.lat);
-    if (!country) continue;
-    const existing = hits.get(country.name);
-    if (existing) existing.samples.push(sample);
-    else hits.set(country.name, { country, samples: [sample] });
+    if (!country || hits.has(country.name)) continue;
+    hits.set(country.name, country);
   }
 
   const labels: CountryLabelAnchor[] = [];
-  for (const { country, samples: countrySamples } of hits.values()) {
-    const mid = countrySamples[Math.floor(countrySamples.length / 2)];
-    const preferred = offsetInsideCountry(country, mid);
-    const candidates = countryCandidates(country, countrySamples, preferred);
-    const anchor = candidates[0] ?? { lon: preferred[0], lat: preferred[1] };
+  for (const country of hits.values()) {
+    const polygon = largestPolygon(country);
+    const pole = polygon ? poleOfInaccessibility(polygon) : null;
+    if (!pole || !contains(country, pole[0], pole[1])) continue;
     labels.push({
       id: country.name.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
       name: country.name,
-      lon: anchor.lon,
-      lat: anchor.lat,
-      candidates,
+      lon: pole[0],
+      lat: pole[1],
+      candidates: [{ lon: pole[0], lat: pole[1] }],
     });
   }
   return labels;

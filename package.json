@@ -19,7 +19,15 @@
     "test:route-buckets": "node --experimental-strip-types scripts/check-route-buckets.ts",
     "test:cold-loads": "node scripts/check-cold-loads.mjs",
     "test:world-flyin": "node scripts/check-world-flyin.mjs",
-    "test:line-width": "node scripts/check-line-width.mjs"
+    "test:line-width": "node scripts/check-line-width.mjs",
+    "test:early-vacation": "node scripts/check-early-vacation.mjs",
+    "test:flag-clusters": "node scripts/check-flag-clusters.mjs",
+    "test:route-satellite": "node scripts/check-route-satellite.mjs",
+    "test:view-toggle": "node scripts/check-view-toggle.mjs",
+    "test:zoom-coverage": "node scripts/check-zoom-coverage.mjs",
+    "test:flag-lock": "node scripts/check-flag-lock.mjs",
+    "test:satellite-seams": "node scripts/check-satellite-seams.mjs",
+    "test:footnote": "node scripts/check-footnote.mjs"
   },
   "dependencies": {
     "@fontsource/josefin-sans": "^5.2.8",

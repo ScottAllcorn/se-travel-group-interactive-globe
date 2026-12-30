@@ -5,7 +5,7 @@ export const GEO_VERSIONS: Record<string, string> = {
   "/geo/countries-50m.geojson": "fb05dfb0bc0312dc",
   "/geo/rivers-50m.json": "32290f79b2f612f4",
   "/geo/countries-10m.json": "25110e2eb9455688",
-  "/geo/danube-region-10m.json": "14b2869ccb216b17"
+  "/geo/danube-region-10m.json": "6c31e0c7bfd98994"
 };
 
 export function geoUrl(path: string): string {

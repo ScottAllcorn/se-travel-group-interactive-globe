@@ -17,7 +17,7 @@ import {
   type RiverCollection,
 } from "./geo";
 import { geoUrl } from "./geoVersions";
-import { SatelliteLayer, viewSpanKm } from "./satellite";
+import { SatelliteLayer, viewSpanKm, type ImageryMode } from "./satellite";
 import { GlobeGestures, hitGlobeAt, projectWorld } from "./gestures";
 import { vectorToLonLat } from "./geo";
 
@@ -246,6 +246,12 @@ function sliceRoute(
   return route.slice(from, to + 1);
 }
 
+function moveToward(current: number, target: number, step: number): number {
+  if (current < target) return Math.min(target, current + step);
+  if (current > target) return Math.max(target, current - step);
+  return current;
+}
+
 function densifyOnSphere(
   coordinates: LonLat[],
   radius: number,
@@ -318,16 +324,23 @@ const FRAME_MARGIN = 1.34;
 const ROUTE_RADIUS = 1.0025;
 const SCENIC_RADIUS = 1.0026;
 const MARKER_RADIUS = GLOBE_RADIUS;
-const ROUTE_CORE_WIDTH = 2.25;
-const ROUTE_GLOW_WIDTH = 4.1;
-const SCENIC_CORE_WIDTH = 1.6;
-const SCENIC_GLOW_WIDTH = 2;
-const SCENIC_COVER_WIDTH = 5.6;
+const ROUTE_CORE_WIDTH = 2;
+const ROUTE_CASING_WIDTH = 3.1;
+const ROUTE_CORE_OPACITY = 0.84;
+const ROUTE_CASING_OPACITY = 0.5;
+// Longer than the stroke, short enough to follow the river bend. Short Line2
+// segments cap every joint and read as a row of beads.
+const ROUTE_STEP_PX = 18;
+const ROUTE_MAX_POINTS = 2048;
+const SCENIC_CORE_WIDTH = 2;
+const SCENIC_CASING_WIDTH = 3.1;
 // Long enough to read as a dash, short enough that framed mobile Wachau still shows two.
 const SCENIC_DASH_PX = 6;
 const SCENIC_GAP_PX = 6;
 const DETAIL_DISTANCE = 2.05;
 const MID_DISTANCE = 2.55;
+const LOD_HYSTERESIS = 0.16;
+const LOD_FADE_MS = 200;
 const OUTLINE_RADIUS = 1.0032;
 // Match the cruise route radius so the close-zoom river stays on the same
 // channel instead of projecting beside it.
@@ -362,6 +375,7 @@ export type ProjectedMarker = {
   y: number;
   visible: boolean;
   showLabels: boolean;
+  clusterZoom: boolean;
   kind?: string;
   sortOrder?: number;
 };
@@ -441,6 +455,11 @@ export class GlobeEngine {
     endDistance: number;
     startedAt: number;
   } | null = null;
+  private flyQueued = false;
+  private cruiseRoute: LonLat[] = [];
+  private cruiseLines: Line2[] = [];
+  private cruiseViewKey = "";
+  private cruiseBuiltAt = 0;
   private readonly lineMaterials: LineMaterial[] = [];
   private readonly dashedMaterials: LineMaterial[] = [];
   private readonly outlineMaterials: LineMaterial[] = [];
@@ -455,6 +474,11 @@ export class GlobeEngine {
   private detailLayer: THREE.Group | null = null;
   private detailReady = false;
   private detailLoading: Promise<void> | null = null;
+  private midWanted = false;
+  private detailWanted = false;
+  private midFade = 0;
+  private detailFade = 0;
+  private lodFadeAt = 0;
   private graticule: THREE.LineSegments | null = null;
   readonly imageryLayer = new THREE.Group();
   private readonly satellite = new SatelliteLayer();
@@ -572,6 +596,11 @@ export class GlobeEngine {
     if (!enabled) this.setImageryVisible(false);
   }
 
+  setImageryMode(mode: ImageryMode): void {
+    this.satellite.setMode(mode);
+    this.canvas.dataset.imageryMode = mode;
+  }
+
   setAutoRotate(enabled: boolean): void {
     this.autoRotate = enabled;
     this.controls.autoRotate = enabled;
@@ -602,6 +631,9 @@ export class GlobeEngine {
 
   resetView(): void {
     this.fly = null;
+    this.flyQueued = false;
+    this.satellite.setMode("auto");
+    this.canvas.dataset.imageryMode = "auto";
     this.gestures.stopInertia();
     this.framedDirection = null;
     this.framedDistance = 0;
@@ -610,9 +642,14 @@ export class GlobeEngine {
   }
 
   flyToTrip(): void {
-    if (this.tripRoute.length < 2 || this.fly) return;
+    if (this.fly) return;
+    if (this.tripRoute.length < 2) {
+      this.flyQueued = true;
+      return;
+    }
     const frame = this.computeTripFrame(this.tripRoute);
     if (!frame) return;
+    this.flyQueued = false;
     this.gestures.stopInertia();
     this.fly = {
       startDir: this.camera.position.clone().normalize(),
@@ -637,6 +674,7 @@ export class GlobeEngine {
     this.tripRoute = trip?.route ?? [];
     this.tripCountries = trip?.countries ?? [];
     if (!trip) {
+      this.flyQueued = false;
       this.framedDirection = null;
       this.framedDistance = 0;
       this.refreshMidRivers();
@@ -653,15 +691,9 @@ export class GlobeEngine {
     // Draw the stored centerline itself. A spline would pull a detailed river
     // route off the mapped channel between vertices.
     const routeLine = trip.route.length >= 2 ? trip.route : [];
+    this.cruiseRoute = routeLine;
     if (routeLine.length >= 2) {
-      this.addRouteStroke(
-        routeLine,
-        0xf3a84f,
-        ROUTE_RADIUS,
-        false,
-        ROUTE_CORE_WIDTH,
-        ROUTE_GLOW_WIDTH,
-      );
+      this.rebuildCruiseRoute(true);
     }
 
     const scenic = trip.segments.filter(
@@ -679,7 +711,9 @@ export class GlobeEngine {
       }
     }
 
-    if (trip.route.length >= 2 && routeChanged && this.viewMode === "trip") {
+    if (this.flyQueued && this.tripRoute.length >= 2) {
+      this.flyToTrip();
+    } else if (trip.route.length >= 2 && routeChanged && this.viewMode === "trip") {
       this.flyToTrip();
     }
     this.refreshMidRivers();
@@ -704,22 +738,121 @@ export class GlobeEngine {
     this.scenicLines.length = 0;
     this.scenicPieces = [];
     this.scenicViewKey = "";
+    this.cruiseLines.length = 0;
+    this.cruiseRoute = [];
+    this.cruiseViewKey = "";
   }
 
-  private addRouteStroke(
-    coordinates: LonLat[],
-    color: number,
-    radius: number,
-    dashed: boolean,
-    coreWidth: number,
-    glowWidth: number,
-  ): void {
-    this.overlays.add(
-      this.buildFatLine(coordinates, color, radius, dashed, glowWidth, 0.16, 4),
-    );
-    this.overlays.add(
-      this.buildFatLine(coordinates, color, radius, dashed, coreWidth, 0.98, 6),
-    );
+  private disposeLine(line: Line2): void {
+    this.overlays.remove(line);
+    line.geometry.dispose();
+    const material = line.material;
+    if (Array.isArray(material)) material.forEach((entry) => entry.dispose());
+    else material.dispose();
+    const index = this.lineMaterials.indexOf(material as LineMaterial);
+    if (index >= 0) this.lineMaterials.splice(index, 1);
+  }
+
+  private rebuildCruiseRoute(force = false): void {
+    if (this.cruiseRoute.length < 2) return;
+    const viewKey = this.currentScenicViewKey();
+    const now = performance.now();
+    if (!force && viewKey === this.cruiseViewKey) return;
+    if (!force && now - this.cruiseBuiltAt < 32) return;
+    this.cruiseViewKey = viewKey;
+    this.cruiseBuiltAt = now;
+    this.camera.updateMatrixWorld();
+    const width = this.canvas.clientWidth || 1;
+    const height = this.canvas.clientHeight || 1;
+    for (const line of this.cruiseLines) this.disposeLine(line);
+    this.cruiseLines.length = 0;
+
+    const densified = densifyOnSphere(this.cruiseRoute, ROUTE_RADIUS);
+    const runs: THREE.Vector3[][] = [];
+    let run: THREE.Vector3[] = [];
+    let runScreen: ScreenPoint[] = [];
+    const flush = () => {
+      if (run.length >= 2) runs.push(this.resampleScreenRun(run, runScreen));
+      run = [];
+      runScreen = [];
+    };
+    for (const point of densified) {
+      const projected = this.projectScenicPoint(point, width, height);
+      if (!projected) {
+        flush();
+        continue;
+      }
+      run.push(point);
+      runScreen.push(projected);
+    }
+    flush();
+
+    for (const points of runs) {
+      if (points.length < 2) continue;
+      const casing = this.buildFatLineFromPoints(
+        points,
+        0x080808,
+        ROUTE_CASING_WIDTH,
+        ROUTE_CASING_OPACITY,
+        22,
+      );
+      const core = this.buildFatLineFromPoints(
+        points,
+        0xf3a84f,
+        ROUTE_CORE_WIDTH,
+        ROUTE_CORE_OPACITY,
+        23,
+      );
+      casing.name = "cruise-route-casing";
+      core.name = "cruise-route";
+      this.cruiseLines.push(casing, core);
+      this.overlays.add(casing);
+      this.overlays.add(core);
+      // Alpha-to-coverage punched gaps at every joint and turned the stroke
+      // into a row of beads. MSAA still antialiases the continuous line.
+      for (const line of [casing, core]) {
+        const material = line.material as LineMaterial;
+        material.alphaToCoverage = false;
+        material.needsUpdate = true;
+      }
+    }
+    this.canvas.dataset.routeWidth = ROUTE_CORE_WIDTH.toFixed(2);
+    const pixelRatio = this.renderer.getPixelRatio();
+    for (const line of this.cruiseLines) {
+      const material = line.material as LineMaterial;
+      material.resolution.set(width * pixelRatio, height * pixelRatio);
+      const base = material.userData.baseWidth as number | undefined;
+      if (base) material.linewidth = base * pixelRatio;
+    }
+  }
+
+  private resampleScreenRun(points: THREE.Vector3[], screen: ScreenPoint[]): THREE.Vector3[] {
+    if (points.length < 2 || screen.length !== points.length) return points;
+    let length = 0;
+    for (let i = 1; i < screen.length; i += 1) {
+      length += Math.hypot(screen[i].x - screen[i - 1].x, screen[i].y - screen[i - 1].y);
+    }
+    const step = Math.max(ROUTE_STEP_PX, length / Math.max(1, ROUTE_MAX_POINTS - 1));
+    const sampled: THREE.Vector3[] = [points[0]];
+    let since = 0;
+    for (let i = 1; i < points.length; i += 1) {
+      const segment = Math.hypot(screen[i].x - screen[i - 1].x, screen[i].y - screen[i - 1].y);
+      if (!Number.isFinite(segment) || segment <= 1e-4) continue;
+      let used = 0;
+      while (used < segment - 1e-6 && sampled.length < ROUTE_MAX_POINTS) {
+        const remain = step - since;
+        const take = Math.min(remain, segment - used);
+        used += take;
+        since += take;
+        if (since + 1e-6 < step) continue;
+        const t = used / segment;
+        sampled.push(points[i - 1].clone().lerp(points[i], t).normalize().multiplyScalar(ROUTE_RADIUS));
+        since = 0;
+      }
+    }
+    const last = points[points.length - 1];
+    if (sampled[sampled.length - 1].distanceToSquared(last) > 1e-12) sampled.push(last);
+    return sampled.length >= 2 ? sampled : points;
   }
 
   private addScenicStroke(coordinates: LonLat[]): void {
@@ -783,27 +916,18 @@ export class GlobeEngine {
       }
       if (visiblePoints.length < 2) continue;
       if (this.scenicLines.length > 1200) break;
-      const cover = this.buildFatLineFromPoints(
-        visiblePoints,
-        0x080808,
-        SCENIC_COVER_WIDTH,
-        1,
-        6.5,
-      );
-      this.scenicLines.push(cover);
-      this.overlays.add(cover);
       // Split in CSS pixels so dash and gap stay the same size at every zoom.
       for (const dashPoints of splitScreenDashSegments(visiblePoints, screen, SCENIC_DASH_PX, SCENIC_GAP_PX)) {
         if (dashPoints.length < 2) continue;
         // One straight stroke per dash. A multi-point fat line caps every
         // joint, and those caps are what made short dashes read as blobs.
         const stroke = [dashPoints[0], dashPoints[dashPoints.length - 1]];
-        const glow = this.buildFatLineFromPoints(
+        const casing = this.buildFatLineFromPoints(
           stroke,
-          0xfff4d2,
-          SCENIC_GLOW_WIDTH,
-          0.34,
-          7,
+          0x080808,
+          SCENIC_CASING_WIDTH,
+          0.55,
+          24,
           false,
           true,
         );
@@ -811,13 +935,13 @@ export class GlobeEngine {
           stroke,
           0xffffff,
           SCENIC_CORE_WIDTH,
-          1,
-          8,
+          0.92,
+          25,
           false,
           true,
         );
-        this.scenicLines.push(glow, core);
-        this.overlays.add(glow);
+        this.scenicLines.push(casing, core);
+        this.overlays.add(casing);
         this.overlays.add(core);
       }
     }
@@ -828,25 +952,6 @@ export class GlobeEngine {
       const base = material.userData.baseWidth as number | undefined;
       if (base) material.linewidth = base * pixelRatio;
     }
-  }
-
-  private buildFatLine(
-    coordinates: LonLat[],
-    color: number,
-    radius: number,
-    dashed: boolean,
-    linewidth: number,
-    opacity: number,
-    renderOrder: number,
-  ): Line2 {
-    return this.buildFatLineFromPoints(
-      densifyOnSphere(coordinates, radius),
-      color,
-      linewidth,
-      opacity,
-      renderOrder,
-      dashed,
-    );
   }
 
   private buildFatLineFromPoints(
@@ -1011,6 +1116,7 @@ export class GlobeEngine {
     if (raw >= 1) {
       this.fly = null;
       this.focusOnRoute(this.tripRoute);
+      this.rebuildCruiseRoute(true);
       this.rebuildScenicDashes(true);
       this.setViewMode("trip");
     }
@@ -1060,6 +1166,10 @@ export class GlobeEngine {
       this.framedDistance > 0
         ? cameraDistance <= this.framedDistance * 1.28
         : cameraDistance <= 2.4;
+    const clusterZoom =
+      this.framedDistance > 0
+        ? cameraDistance > this.framedDistance * 1.04
+        : cameraDistance > 2.2;
     const markers = this.tripStops.map((stop) => {
       lonLatToVector3(stop.lon, stop.lat, MARKER_RADIUS, this.world);
       const facing = this.world.clone().normalize().dot(cameraDir) > 0.12;
@@ -1083,6 +1193,7 @@ export class GlobeEngine {
         y: (-this.projected.y * 0.5 + 0.5) * height,
         visible,
         showLabels,
+        clusterZoom,
         kind: stop.kind,
         sortOrder: stop.sortOrder,
       };
@@ -1103,54 +1214,45 @@ export class GlobeEngine {
       const framed = this.framedDistance > 0 ? this.framedDistance : 2.2;
       const zoom = framed / Math.max(cameraDistance, 0.2);
       const fontSize = Math.min(18, Math.max(10, 12.5 * Math.pow(zoom, 0.32)));
-      let opacity = 0.58;
-      if (!showLabels || cameraDistance > framed * 1.22) {
-        const fadeStart = framed * 1.22;
-        const fadeEnd = framed * 1.85;
-        opacity *= Math.max(0, 1 - (cameraDistance - fadeStart) / (fadeEnd - fadeStart));
-      }
-      if (!showLabels && cameraDistance > framed * 1.28) opacity = 0;
-      const source = country.candidates?.length
-        ? country.candidates
-        : [{ lon: country.lon, lat: country.lat }];
-      const candidates = source.map((candidate) => {
-        lonLatToVector3(candidate.lon, candidate.lat, MARKER_RADIUS, this.world);
-        const facing = this.world.clone().normalize().dot(cameraDir) > 0.12;
-        const view = this.world.clone().applyMatrix4(this.camera.matrixWorldInverse);
-        this.projected.copy(this.world).project(this.camera);
-        const visible =
-          facing &&
-          Number.isFinite(view.z) &&
-          view.z < -this.camera.near &&
-          Number.isFinite(this.projected.x) &&
-          Number.isFinite(this.projected.y) &&
-          Number.isFinite(this.projected.z) &&
-          this.projected.z < 1 &&
-          this.projected.x >= -1.05 &&
-          this.projected.x <= 1.05 &&
-          this.projected.y >= -1.05 &&
-          this.projected.y <= 1.05;
-        return {
-          lon: candidate.lon,
-          lat: candidate.lat,
-          x: (this.projected.x * 0.5 + 0.5) * width,
-          y: (-this.projected.y * 0.5 + 0.5) * height,
-          visible: visible && opacity > 0.04,
-        };
-      });
-      const primary =
-        candidates.find((candidate) => candidate.visible) ?? candidates[0];
+      lonLatToVector3(country.lon, country.lat, MARKER_RADIUS, this.world);
+      const facing = this.world.clone().normalize().dot(cameraDir) > 0.12;
+      const view = this.world.clone().applyMatrix4(this.camera.matrixWorldInverse);
+      this.projected.copy(this.world).project(this.camera);
+      const onScreen =
+        Number.isFinite(this.projected.x) &&
+        Number.isFinite(this.projected.y) &&
+        Number.isFinite(this.projected.z) &&
+        this.projected.z < 1 &&
+        this.projected.x >= -1 &&
+        this.projected.x <= 1 &&
+        this.projected.y >= -1 &&
+        this.projected.y <= 1;
+      const visible =
+        facing &&
+        Number.isFinite(view.z) &&
+        view.z < -this.camera.near &&
+        onScreen;
+      const x = (this.projected.x * 0.5 + 0.5) * width;
+      const y = (-this.projected.y * 0.5 + 0.5) * height;
       return {
         id: country.id,
         name: country.name,
-        lon: primary?.lon ?? country.lon,
-        lat: primary?.lat ?? country.lat,
-        x: primary?.x ?? 0,
-        y: primary?.y ?? 0,
-        visible: Boolean(primary?.visible) && opacity > 0.04,
-        opacity,
+        lon: country.lon,
+        lat: country.lat,
+        x,
+        y,
+        visible,
+        opacity: visible ? 0.72 : 0,
         fontSize,
-        candidates,
+        candidates: [
+          {
+            lon: country.lon,
+            lat: country.lat,
+            x,
+            y,
+            visible,
+          },
+        ],
       };
     });
     this.handlers.onMarkers(markers, route, countries);
@@ -1175,6 +1277,7 @@ export class GlobeEngine {
 
   private updateDashSize(): void {
     if (this.fly) return;
+    this.rebuildCruiseRoute();
     this.rebuildScenicDashes();
   }
 
@@ -1401,19 +1504,58 @@ export class GlobeEngine {
 
   private updateLevelOfDetail(): void {
     const distance = this.camera.position.length();
-    const close = distance < DETAIL_DISTANCE;
-    const mid = distance < MID_DISTANCE;
-    if (mid) void this.ensureMidLayer();
-    if (close && this.lookingAtCruise()) void this.ensureDetailLayer();
-    const showDetail = close && this.detailReady && this.lookingAtCruise();
-    const showMid = mid && !showDetail && Boolean(this.lowDetailLines);
-    if (this.worldLines) this.worldLines.visible = !showMid && !showDetail;
-    if (this.lowDetailLines) this.lowDetailLines.visible = showMid;
-    if (this.detailLayer) this.detailLayer.visible = showDetail;
-    if (this.graticule) this.graticule.visible = !close && this.satellite.getOpacity() < 0.2;
-    const lod = showDetail ? "10m" : showMid ? "50m" : "110m";
+    if (!this.midWanted && distance < MID_DISTANCE) this.midWanted = true;
+    if (this.midWanted && distance > MID_DISTANCE + LOD_HYSTERESIS) this.midWanted = false;
+    const looking = this.lookingAtCruise();
+    if (!this.detailWanted && distance < DETAIL_DISTANCE && looking) this.detailWanted = true;
+    if (this.detailWanted && (distance > DETAIL_DISTANCE + LOD_HYSTERESIS || !looking)) {
+      this.detailWanted = false;
+    }
+    if (this.midWanted) void this.ensureMidLayer();
+    if (this.detailWanted) void this.ensureDetailLayer();
+    // The coarse global wireframe stays on at every zoom. Detail layers only add
+    // lines on top, so zooming back out cannot leave the globe blank.
+    if (this.worldLines) this.worldLines.visible = true;
+    this.stepLodFade();
+    if (this.lowDetailLines) this.lowDetailLines.visible = this.midFade > 0.01;
+    if (this.detailLayer) this.detailLayer.visible = this.detailFade > 0.01;
+    if (this.graticule) {
+      this.graticule.visible = distance >= DETAIL_DISTANCE && this.satellite.getOpacity() < 0.2;
+    }
+    const lod = this.detailFade > 0.5 ? "10m" : this.midFade > 0.5 ? "50m" : "110m";
     this.canvas.dataset.lineLod = lod;
+    this.canvas.dataset.coarseLayer = this.worldLines?.visible ? "1" : "0";
     this.canvas.dataset.outlineWidth = OUTLINE_WIDTH.toFixed(2);
+  }
+
+  private stepLodFade(): void {
+    const now = performance.now();
+    const elapsed = this.lodFadeAt > 0 ? Math.min(64, now - this.lodFadeAt) : 16;
+    this.lodFadeAt = now;
+    const step = elapsed / LOD_FADE_MS;
+    const midTarget = this.midWanted && this.lowDetailLines ? 1 : 0;
+    const detailTarget = this.detailWanted && this.detailReady ? 1 : 0;
+    this.midFade = moveToward(this.midFade, midTarget, step);
+    this.detailFade = moveToward(this.detailFade, detailTarget, step);
+  }
+
+  private applyLodFade(): void {
+    this.fadeLayer(this.lowDetailLines, this.midFade);
+    this.fadeLayer(this.detailLayer, this.detailFade);
+  }
+
+  private fadeLayer(layer: THREE.Group | null, fade: number): void {
+    if (!layer) return;
+    layer.traverse((object) => {
+      const lines = object as LineSegments2;
+      const material = lines.material as LineMaterial | undefined;
+      if (!material || Array.isArray(material)) return;
+      const imagery = this.satellite.getOpacity() > 0.15;
+      const base = material.userData.baseOpacity as number | undefined;
+      if (base === undefined) return;
+      material.opacity = (imagery ? Math.min(1, base + 0.12) : base) * fade;
+      material.transparent = true;
+    });
   }
 
   private applyImageryStyle(): void {
@@ -1432,7 +1574,9 @@ export class GlobeEngine {
     }
     this.canvas.dataset.satelliteOpacity = opacity.toFixed(2);
     this.canvas.dataset.satelliteTiles = String(this.satellite.tilesLoaded);
+    this.canvas.dataset.satelliteVisible = String(this.satellite.tilesVisible);
     this.canvas.dataset.satelliteRequested = String(this.satellite.tilesRequested);
+    this.canvas.dataset.imageryMode = this.satellite.getMode();
     this.canvas.dataset.viewSpanKm = viewSpanKm(this.camera).toFixed(1);
     this.setImageryVisible(opacity > 0.01);
   }
@@ -1562,8 +1706,13 @@ export class GlobeEngine {
   private frameDistance(): number {
     const vFov = THREE.MathUtils.degToRad(this.camera.fov);
     const aspect = Math.max(this.camera.aspect, 0.1);
-    const fitHeight = FRAME_MARGIN / Math.tan(vFov / 2);
-    const fitWidth = FRAME_MARGIN / (Math.tan(vFov / 2) * aspect);
+    const height = Math.max(this.canvas.clientHeight, 1);
+    // Short stages keep the world globe above the footnote and toolbar.
+    const bottomChrome = height < 640 ? 124 : 0;
+    const usable = Math.max(height - bottomChrome, height * 0.58);
+    const margin = FRAME_MARGIN * (height / usable);
+    const fitHeight = margin / Math.tan(vFov / 2);
+    const fitWidth = margin / (Math.tan(vFov / 2) * aspect);
     return Math.max(fitHeight, fitWidth, 3.6);
   }
 
@@ -1607,6 +1756,7 @@ export class GlobeEngine {
     const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
     this.satellite.update(this.camera, (this.canvas.clientWidth || 1) * pixelRatio);
     this.applyImageryStyle();
+    this.applyLodFade();
     this.dashClock += 0.0007;
     for (const material of this.dashedMaterials) {
       material.dashOffset = -this.dashClock;

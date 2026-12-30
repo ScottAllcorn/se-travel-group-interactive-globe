@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { GlobeCanvas } from "./components/GlobeCanvas";
 import {
   countriesAlongTrip,
-  countryContains,
   loadCountryAtlas,
   type CountryAtlas,
   type CountryLabelAnchor,
@@ -19,6 +19,7 @@ import {
   routeIndexOverflow,
   setRouteClip,
 } from "./globe/routeIndex";
+import { clusterFlags, clusterTripLabel, type FlagCluster } from "./globe/flagClusters";
 
 type SourceLink = { name: string; url: string };
 
@@ -235,13 +236,17 @@ function attachedLabelCandidates(
   const pole = marker.kind === "scenic" ? 25 : 18;
   const clothTop = marker.y - pole - 1;
   const candidates: { x: number; y: number }[] = [];
-  for (const dy of [0, -12, 12, -24, 24, -36, 36, -48, 48]) {
+  for (const dy of [0, -12, 12, -24, 24, -36, 36, -48, 48, -64, 64]) {
     candidates.push({ x: marker.x + 14, y: clothTop + dy });
     candidates.push({ x: marker.x - 14 - labelW, y: clothTop + dy });
+    candidates.push({ x: marker.x + 28, y: clothTop + dy });
+    candidates.push({ x: marker.x - 28 - labelW, y: clothTop + dy });
   }
-  for (const dx of [0, -16, 16, -32, 32]) {
+  for (const dx of [0, -16, 16, -32, 32, -48, 48]) {
     candidates.push({ x: marker.x - labelW / 2 + dx, y: clothTop - labelH - 6 });
+    candidates.push({ x: marker.x - labelW / 2 + dx, y: clothTop - labelH - 22 });
     candidates.push({ x: marker.x - labelW / 2 + dx, y: marker.y + 8 });
+    candidates.push({ x: marker.x - labelW / 2 + dx, y: marker.y + 24 });
   }
   return candidates;
 }
@@ -406,6 +411,51 @@ function layoutLabels(
     }
   }
 
+  for (const entry of placed) {
+    if (!entry.showLabels) continue;
+    const rect = { x: entry.labelX, y: entry.labelY, w: entry.labelW, h: entry.labelH };
+    const offstage =
+      rect.x < 4 ||
+      rect.y < 4 ||
+      rect.x + rect.w > stageWidth - 4 ||
+      rect.y + rect.h > stageHeight - 4;
+    const hitsFlag = visibleMarkers.some(
+      (marker) => marker.id !== entry.id && rectsOverlap(rect, mastRect(marker), 2),
+    );
+    const hitsLabel = placed.some((other) => {
+      if (other.id === entry.id || !other.showLabels) return false;
+      return rectsOverlap(rect, { x: other.labelX, y: other.labelY, w: other.labelW, h: other.labelH }, 2);
+    });
+    if (!offstage && !hitsFlag && !hitsLabel && !hitsChrome(rect, chrome)) continue;
+    const marker = markerById.get(entry.id);
+    if (!marker) {
+      entry.showLabels = false;
+      continue;
+    }
+    let moved = false;
+    for (const candidate of attachedLabelCandidates(marker, entry.labelW, entry.labelH)) {
+      const next = { x: candidate.x, y: candidate.y, w: entry.labelW, h: entry.labelH };
+      const nextOffstage =
+        next.x < 4 ||
+        next.y < 4 ||
+        next.x + next.w > stageWidth - 4 ||
+        next.y + next.h > stageHeight - 4;
+      const nextFlag = visibleMarkers.some(
+        (other) => other.id !== entry.id && rectsOverlap(next, mastRect(other), 2),
+      );
+      const nextLabel = placed.some((other) => {
+        if (other.id === entry.id || !other.showLabels) return false;
+        return rectsOverlap(next, { x: other.labelX, y: other.labelY, w: other.labelW, h: other.labelH }, 2);
+      });
+      if (nextOffstage || nextFlag || nextLabel || hitsChrome(next, chrome)) continue;
+      entry.labelX = candidate.x;
+      entry.labelY = candidate.y;
+      moved = true;
+      break;
+    }
+    if (!moved) entry.showLabels = false;
+  }
+
   return new Map(placed.map((entry) => [entry.id, entry]));
 }
 
@@ -492,51 +542,6 @@ function hitsChrome(rect: Rect, obstacles: Rect[]): boolean {
   return obstacles.some((obstacle) => overlapArea(rect, obstacle) > 0);
 }
 
-function boxInsideCountry(
-  atlas: CountryAtlas,
-  name: string,
-  rect: Rect,
-  stageLeft: number,
-  stageTop: number,
-): boolean {
-  const canvas = document.querySelector("canvas") as
-    | (HTMLCanvasElement & {
-        globeSurface?: {
-          pick: (clientX: number, clientY: number) => { lon: number; lat: number } | null;
-        };
-      })
-    | null;
-  const pick = canvas?.globeSurface?.pick;
-  if (!pick) return false;
-  const samples: [number, number][] = [
-    [rect.x + rect.w / 2, rect.y + rect.h / 2],
-    [rect.x, rect.y],
-    [rect.x + rect.w, rect.y],
-    [rect.x, rect.y + rect.h],
-    [rect.x + rect.w, rect.y + rect.h],
-    [rect.x + rect.w / 2, rect.y],
-    [rect.x + rect.w / 2, rect.y + rect.h],
-    [rect.x, rect.y + rect.h / 2],
-    [rect.x + rect.w, rect.y + rect.h / 2],
-  ];
-  for (const [x, y] of samples) {
-    const hit = pick(stageLeft + x, stageTop + y);
-    if (!hit || !countryContains(atlas, name, hit.lon, hit.lat)) return false;
-  }
-  return true;
-}
-
-function globeCanvas():
-  | (HTMLCanvasElement & {
-      globeSurface?: {
-        pick: (clientX: number, clientY: number) => { lon: number; lat: number } | null;
-        project: (lon: number, lat: number, radius?: number) => { x: number; y: number } | null;
-      };
-    })
-  | null {
-  return document.querySelector("canvas");
-}
-
 function countryLabelSize(
   country: ProjectedCountry,
   sizes: Record<string, LabelSize>,
@@ -553,384 +558,60 @@ function countryLabelSize(
   };
 }
 
-function reuseCountryLabels(
-  cached: CountryLabelLayout[],
+function placeFixedCountryLabels(
   countries: ProjectedCountry[],
   markers: ProjectedMarker[],
   labels: Map<string, LabelLayout>,
   stageWidth: number,
-  stageHeight: number,
-  atlas: CountryAtlas | null,
-  sizes: Record<string, LabelSize>,
-  route: ScreenPoint[],
-): CountryLabelLayout[] | null {
-  setRouteClip(stageWidth, stageHeight);
-  if (!atlas || cached.length === 0) return null;
-  const canvas = globeCanvas();
-  const project = canvas?.globeSurface?.project;
-  const stage = document.querySelector(".globe-stage")?.getBoundingClientRect();
-  if (!project || !stage) return null;
-  const compact = stageWidth < 760;
-  const edge = compact ? 16 : 18;
-  const bottomReserve = compact ? 92 : 64;
-  const visible = countries.filter((country) => country.opacity >= 0.05);
-  if (visible.length === 0) return [];
-  const cachedNames = new Set(cached.map((label) => label.name));
-  if (visible.some((country) => !cachedNames.has(country.name))) return null;
-
-  const occupied: Rect[] = [];
-  for (const marker of markers) {
-    if (marker.visible) occupied.push(inflateRect(flagRect(marker), 4));
-  }
-  for (const label of labels.values()) {
-    if (label.visible && label.showLabels) {
-      occupied.push(
-        inflateRect({ x: label.labelX, y: label.labelY, w: label.labelW, h: label.labelH }, 4),
-      );
-    }
-  }
-  occupied.push(...chromeObstacles(stage.left, stage.top));
-
-  const next: CountryLabelLayout[] = [];
-  for (const cachedLabel of cached) {
-    const country = visible.find((entry) => entry.name === cachedLabel.name);
-    if (!country) continue;
-    const size = countryLabelSize(country, sizes, compact);
-    if (Math.abs(size.w - cachedLabel.w) > 1 || Math.abs(size.h - cachedLabel.h) > 1) return null;
-    const point = project(cachedLabel.lon, cachedLabel.lat);
-    if (!point) return null;
-    const x = point.x - stage.left;
-    const y = point.y - stage.top;
-    const rect = { x: x - size.w / 2, y: y - size.h / 2, w: size.w, h: size.h };
-    if (
-      rect.x < edge ||
-      rect.y < edge ||
-      rect.x + rect.w > stageWidth - edge ||
-      rect.y + rect.h > stageHeight - bottomReserve
-    ) {
-      return null;
-    }
-    if (rectHitsRoute(rect, route, 12)) return null;
-    if (!boxInsideCountry(atlas, country.name, rect, stage.left, stage.top)) return null;
-    if (occupied.some((other) => overlapArea(rect, other) > 0)) return null;
-    if (
-      next.some((other) =>
-        overlapArea(
-          rect,
-          inflateRect(
-            { x: other.x - other.w / 2, y: other.y - other.h / 2, w: other.w, h: other.h },
-            4,
-          ),
-        ) > 0,
-      )
-    ) {
-      return null;
-    }
-    next.push({
-      ...cachedLabel,
-      x,
-      y,
-      w: size.w,
-      h: size.h,
-      opacity: country.opacity,
-      fontSize: size.fontSize,
-    });
-    occupied.push(rect);
-  }
-  return next;
-}
-
-function layoutCountryLabels(
-  countries: ProjectedCountry[],
-  markers: ProjectedMarker[],
-  labels: Map<string, LabelLayout>,
-  stageWidth: number,
-  stageHeight: number,
-  atlas: CountryAtlas | null,
   sizes: Record<string, LabelSize>,
   route: ScreenPoint[],
 ): CountryLabelLayout[] {
-  setRouteClip(stageWidth, stageHeight);
-  if (!atlas) return [];
   const compact = stageWidth < 760;
-  const placed: CountryLabelLayout[] = [];
-  const occupied: Rect[] = [];
-  const stage = document.querySelector(".globe-stage")?.getBoundingClientRect();
-  const stageLeft = stage?.left ?? 0;
-  const stageTop = stage?.top ?? 0;
-  for (const marker of markers) {
-    if (marker.visible) occupied.push(inflateRect(flagRect(marker), 4));
-  }
-  for (const label of labels.values()) {
-    if (label.visible && label.showLabels) {
-      occupied.push(
-        inflateRect({ x: label.labelX, y: label.labelY, w: label.labelW, h: label.labelH }, 4),
-      );
-    }
-  }
-  occupied.push(...chromeObstacles(stageLeft, stageTop));
-
-  for (const country of countries) {
-    if (country.opacity < 0.05) continue;
-    const { w, h, fontSize } = countryLabelSize(country, sizes, compact);
-    const edge = compact ? 16 : 18;
-    const bottomReserve = compact ? 92 : 64;
-    let best: CountryLabelLayout | null = null;
-    let bestScore = Number.POSITIVE_INFINITY;
-    const tryPlace = (candidate: ProjectedCountry["candidates"][number], dx: number, dy: number) => {
-      if (!candidate.visible) return;
-      if (!countryContains(atlas, country.name, candidate.lon, candidate.lat)) return;
-      const x = candidate.x + dx;
-      const y = candidate.y + dy;
-      const rect = { x: x - w / 2, y: y - h / 2, w, h };
-      if (
-        rect.x < edge ||
-        rect.y < edge ||
-        rect.x + rect.w > stageWidth - edge ||
-        rect.y + rect.h > stageHeight - bottomReserve
-      ) {
-        return;
-      }
-      if (rectHitsRoute(rect, route, 12)) return;
-      if (occupied.some((other) => overlapArea(rect, other) > 0)) return;
-      if (
-        placed.some((other) =>
-          overlapArea(
-            rect,
-            inflateRect(
-              {
-                x: other.x - other.w / 2,
-                y: other.y - other.h / 2,
-                w: other.w,
-                h: other.h,
-              },
-              4,
-            ),
-          ) > 0,
-        )
-      ) {
-        return;
-      }
-      if (!boxInsideCountry(atlas, country.name, rect, stageLeft, stageTop)) return;
-      const canvas = document.querySelector("canvas") as
-        | (HTMLCanvasElement & {
-            globeSurface?: {
-              pick: (clientX: number, clientY: number) => { lon: number; lat: number } | null;
-            };
-          })
-        | null;
-      const hit = canvas?.globeSurface?.pick(stageLeft + x, stageTop + y);
-      if (!hit || !countryContains(atlas, country.name, hit.lon, hit.lat)) return;
-      const score = Math.hypot(x - country.x, y - country.y) + Math.hypot(dx, dy) * 0.35;
-      if (score < bestScore) {
-        bestScore = score;
-        best = {
-          id: country.id,
-          name: country.name,
-          lon: hit.lon,
-          lat: hit.lat,
-          x,
-          y,
-          w,
-          h,
-          opacity: country.opacity,
-          fontSize,
-        };
-      }
-    };
-    for (const candidate of country.candidates) tryPlace(candidate, 0, 0);
-    let chosen = best as CountryLabelLayout | null;
-    if (!chosen) {
-      const canvas = document.querySelector("canvas") as
-        | (HTMLCanvasElement & {
-            globeSurface?: {
-              pick: (clientX: number, clientY: number) => { lon: number; lat: number } | null;
-            };
-          })
-        | null;
-      const pick = canvas?.globeSurface?.pick;
-      if (pick) {
-        for (let y = edge + h / 2; y <= stageHeight - bottomReserve - h / 2; y += 6) {
-          for (let x = edge + w / 2; x <= stageWidth - edge - w / 2; x += 6) {
-            const center = pick(stageLeft + x, stageTop + y);
-            if (!center || !countryContains(atlas, country.name, center.lon, center.lat)) continue;
-            tryPlace(
-              {
-                lon: center.lon,
-                lat: center.lat,
-                x,
-                y,
-                visible: true,
-              },
-              0,
-              0,
-            );
-          }
-        }
-      }
-      chosen = best as CountryLabelLayout | null;
-    }
-    if (!chosen) continue;
-    placed.push(chosen);
-    occupied.push({
-      x: chosen.x - chosen.w / 2,
-      y: chosen.y - chosen.h / 2,
-      w: chosen.w,
-      h: chosen.h,
-    });
-  }
-  return placed;
-}
-
-function stopLabelClear(
-  rect: Rect,
-  id: string,
-  markers: ProjectedMarker[],
-  labels: Map<string, LabelLayout>,
-  route: ScreenPoint[],
-  stageWidth: number,
-  stageHeight: number,
-  inset: number,
-  chrome: Rect[],
-): boolean {
-  setRouteClip(stageWidth, stageHeight);
-  if (
-    rect.x < inset ||
-    rect.y < inset ||
-    rect.x + rect.w > stageWidth - inset ||
-    rect.y + rect.h > stageHeight - inset
-  ) {
-    return false;
-  }
-  if (rectHitsRoute(rect, route, 12)) return false;
-  if (hitsChrome(rect, chrome)) return false;
-  if (markers.some((marker) => marker.visible && rectsOverlap(rect, flagRect(marker), 2))) {
-    return false;
-  }
-  for (const other of labels.values()) {
-    if (other.id === id || !other.showLabels) continue;
-    if (
-      rectsOverlap(rect, { x: other.labelX, y: other.labelY, w: other.labelW, h: other.labelH }, 3)
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function nudgeStopLabelsForCountries(
-  countries: ProjectedCountry[],
-  markers: ProjectedMarker[],
-  labels: Map<string, LabelLayout>,
-  placedCountries: CountryLabelLayout[],
-  stageWidth: number,
-  stageHeight: number,
-  atlas: CountryAtlas | null,
-  sizes: Record<string, LabelSize>,
-  route: ScreenPoint[],
-): Map<string, LabelLayout> {
-  if (!atlas) return labels;
-  const placedNames = new Set(placedCountries.map((country) => country.name));
-  const missing = countries.filter(
-    (country) => country.opacity >= 0.05 && !placedNames.has(country.name),
-  );
-  if (missing.length === 0) return labels;
-  const next = new Map(labels);
-  const compact = stageWidth < 760;
-  const inset = compact ? 18 : 16;
   const stage = document.querySelector(".globe-stage")?.getBoundingClientRect();
   const stageLeft = stage?.left ?? 0;
   const stageTop = stage?.top ?? 0;
   const chrome = chromeObstacles(stageLeft, stageTop);
-    const shifts: [number, number][] = [];
-    for (let dy = -96; dy <= 96; dy += 8) {
-      for (let dx = -96; dx <= 96; dx += 8) {
-        if (dx === 0 && dy === 0) continue;
-        shifts.push([dx, dy]);
-      }
-    }
-    shifts.sort((a, b) => Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1]));
-
-  for (const country of missing) {
-    const fontSize = compact ? Math.min(country.fontSize, 10) : country.fontSize;
-    const tracking = compact ? 0.04 : 0.22;
-    const measured = sizes[country.name];
-    const w = measured?.w ?? Math.ceil(country.name.length * fontSize * (0.72 + tracking) + 8);
-    const h = measured?.h ?? Math.ceil(fontSize + 6);
-    const blockers = new Set<string>();
-    const probeOffsets = [0, -10, 10, -20, 20];
-    for (const candidate of country.candidates) {
-      if (!candidate.visible) continue;
-      for (const dy of probeOffsets) {
-        for (const dx of probeOffsets) {
-          const rect = {
-            x: candidate.x + dx - w / 2,
-            y: candidate.y + dy - h / 2,
-            w,
-            h,
-          };
-          if (!boxInsideCountry(atlas, country.name, rect, stageLeft, stageTop)) continue;
-          if (rectHitsRoute(rect, route, 12)) continue;
-          if (hitsChrome(rect, chrome)) continue;
-          if (
-            markers.some(
-              (marker) => marker.visible && overlapArea(rect, inflateRect(flagRect(marker), 4)) > 0,
-            )
-          ) {
-            continue;
-          }
-          for (const label of next.values()) {
-            if (!label.showLabels) continue;
-            if (
-              overlapArea(
-                rect,
-                inflateRect({ x: label.labelX, y: label.labelY, w: label.labelW, h: label.labelH }, 4),
-              ) > 0
-            ) {
-              blockers.add(label.id);
-            }
-          }
-        }
-      }
-    }
-    for (const id of blockers) {
-      const label = next.get(id);
-      if (!label) continue;
-      for (const [dx, dy] of shifts) {
-        const moved = {
-          ...label,
-          labelX: label.labelX + dx,
-          labelY: label.labelY + dy,
-        };
-        const rect = { x: moved.labelX, y: moved.labelY, w: moved.labelW, h: moved.labelH };
-        const markerForAttach = markers.find((entry) => entry.id === id);
-        if (
-          markerForAttach &&
-          Math.hypot(
-            moved.labelX + moved.labelW / 2 - markerForAttach.x,
-            moved.labelY + moved.labelH / 2 - markerForAttach.y,
-          ) > 46
-        ) {
-          continue;
-        }
-        if (!stopLabelClear(rect, id, markers, next, route, stageWidth, stageHeight, inset, chrome)) {
-          continue;
-        }
-        const marker = markers.find((entry) => entry.id === id);
-        if (marker) {
-          const origin = leaderOrigin(marker.x, marker.y, marker.y - flagHeight(marker), rect);
-          const anchor = nearestOnRect(origin.x, origin.y, rect);
-          moved.leaderX = anchor.x;
-          moved.leaderY = anchor.y;
-          moved.leaderStartX = origin.x;
-          moved.leaderStartY = origin.y;
-        }
-        next.set(id, moved);
-        break;
-      }
-    }
+  const placed: CountryLabelLayout[] = [];
+  for (const country of countries) {
+    if (!country.visible) continue;
+    const { w, h, fontSize } = countryLabelSize(country, sizes, compact);
+    const rect = {
+      x: country.x - w / 2,
+      y: country.y - h / 2,
+      w,
+      h,
+    };
+    const hitsFlag = markers.some(
+      (marker) => marker.visible && overlapArea(rect, inflateRect(flagRect(marker), 4)) > 0,
+    );
+    const hitsStop = [...labels.values()].some(
+      (label) =>
+        label.showLabels &&
+        overlapArea(rect, inflateRect({ x: label.labelX, y: label.labelY, w: label.labelW, h: label.labelH }, 4)) > 0,
+    );
+    const hitsOther = placed.some(
+      (other) => other.opacity > 0.05 && overlapArea(rect, { x: other.x - other.w / 2, y: other.y - other.h / 2, w: other.w, h: other.h }) > 0,
+    );
+    const collide =
+      hitsFlag ||
+      hitsStop ||
+      hitsOther ||
+      rectHitsRoute(rect, route, 12) ||
+      hitsChrome(rect, chrome);
+    placed.push({
+      id: country.id,
+      name: country.name,
+      lon: country.lon,
+      lat: country.lat,
+      x: country.x,
+      y: country.y,
+      w,
+      h,
+      opacity: collide ? 0 : country.opacity,
+      fontSize,
+    });
   }
-  return next;
+  return placed;
 }
 
 export function App({
@@ -950,12 +631,19 @@ export function App({
   const [viewMode, setViewMode] = useState<"world" | "flying" | "trip" | "manual">("world");
   const [imageryVisible, setImageryVisible] = useState(false);
   const [satelliteHintDismissed, setSatelliteHintDismissed] = useState(false);
+  const [imageryMode, setImageryMode] = useState<"auto" | "satellite" | "map">("auto");
   const [trips, setTrips] = useState<TripRecord[]>([]);
   const [previewCustomers, setPreviewCustomers] = useState<
     { id: string; name: string; tripCount: number }[]
   >([]);
   const [previewCustomerId, setPreviewCustomerId] = useState<string | null>(null);
   const [markers, setMarkers] = useState<ProjectedMarker[]>([]);
+  const emptyFlagGroups = {
+    clusters: [] as FlagCluster[],
+    singles: [] as ProjectedMarker[],
+    cells: 0,
+    overflow: false,
+  };
   const [routeScreen, setRouteScreen] = useState<ScreenPoint[]>([]);
   const [countryPoints, setCountryPoints] = useState<ProjectedCountry[]>([]);
   const [atlas, setAtlas] = useState<CountryAtlas | null>(null);
@@ -964,7 +652,6 @@ export function App({
   const [measuredLeaders, setMeasuredLeaders] = useState<
     Record<string, { x1: number; y1: number; x2: number; y2: number }>
   >({});
-  const countryLayoutCache = useRef<CountryLabelLayout[]>([]);
   const [openStopId, setOpenStopId] = useState<string | null>(null);
   const [stageSize, setStageSize] = useState({ width: 1440, height: 900 });
   const labelNodes = useRef(new Map<string, HTMLElement>());
@@ -991,9 +678,15 @@ export function App({
 
   const handleMarkers = useCallback(
     (next: ProjectedMarker[], route: ScreenPoint[], countries: ProjectedCountry[]) => {
-      setMarkers(next);
-      setRouteScreen(route);
-      setCountryPoints(countries);
+      const flying = document.querySelector("[data-view-mode]")?.getAttribute("data-view-mode") === "flying";
+      const apply = () => {
+        setMarkers(next);
+        setRouteScreen(route);
+        setCountryPoints(countries);
+      };
+      // Fly-in frames stay cheap. Drag and zoom lock the overlays in the same frame.
+      if (flying) apply();
+      else flushSync(apply);
     },
     [],
   );
@@ -1129,43 +822,37 @@ export function App({
     return texts;
   }, [trip]);
 
+  const clusteredView = markers.some((marker) => marker.clusterZoom);
+
+  const flagGroups = useMemo(() => {
+    if (!clusteredView) {
+      return {
+        ...emptyFlagGroups,
+        singles: markers.filter((marker) => marker.visible),
+      };
+    }
+    return clusterFlags(markers, stageSize.width, stageSize.height);
+  }, [markers, stageSize, clusteredView]);
+
+  const layoutMarkers = useMemo(() => {
+    if (!clusteredView) return markers;
+    const singleIds = new Set(flagGroups.singles.map((marker) => marker.id));
+    return markers.map((marker) =>
+      singleIds.has(marker.id) ? marker : { ...marker, visible: false },
+    );
+  }, [clusteredView, flagGroups, markers]);
+
   const laidOutMarkers = useMemo(() => {
-    if (viewMode === "flying") return pinOnlyLayout(markers);
+    if (viewMode === "flying") return pinOnlyLayout(layoutMarkers);
     return layoutLabels(
-      markers,
+      layoutMarkers,
       routeScreen,
       stageSize.width,
       stageSize.height,
       new Map(Object.entries(labelSizes)),
       labelTexts,
     );
-  }, [markers, routeScreen, stageSize, labelSizes, labelTexts, viewMode]);
-
-  const laidOutCountries = useMemo(() => {
-    if (viewMode === "flying") return [];
-    const reused = reuseCountryLabels(
-      countryLayoutCache.current,
-      countryPoints,
-      markers,
-      laidOutMarkers,
-      stageSize.width,
-      stageSize.height,
-      atlas,
-      countrySizes,
-      routeScreen,
-    );
-    if (reused) return reused;
-    return layoutCountryLabels(
-      countryPoints,
-      markers,
-      laidOutMarkers,
-      stageSize.width,
-      stageSize.height,
-      atlas,
-      countrySizes,
-      routeScreen,
-    );
-  }, [countryPoints, markers, laidOutMarkers, stageSize, atlas, countrySizes, routeScreen, viewMode]);
+  }, [layoutMarkers, routeScreen, stageSize, labelSizes, labelTexts, viewMode]);
 
   useEffect(() => {
     const canvas = document.querySelector("canvas");
@@ -1178,62 +865,19 @@ export function App({
     canvas.dataset.routePoints = String(routeScreen.length);
   }, [routeScreen, stageSize]);
 
-  const repairedMarkers = useMemo(() => {
-    if (viewMode === "flying") return laidOutMarkers;
-    const nudged = nudgeStopLabelsForCountries(
-      countryPoints,
-      markers,
-      laidOutMarkers,
-      laidOutCountries,
-      stageSize.width,
-      stageSize.height,
-      atlas,
-      countrySizes,
-      routeScreen,
-    );
-    return nudged;
-  }, [
-    countryPoints,
-    markers,
-    laidOutMarkers,
-    laidOutCountries,
-    stageSize,
-    atlas,
-    countrySizes,
-    routeScreen,
-    viewMode,
-  ]);
+  const repairedMarkers = laidOutMarkers;
 
   const repairedCountries = useMemo(() => {
     if (viewMode === "flying") return [];
-    const reused = reuseCountryLabels(
-      countryLayoutCache.current,
+    return placeFixedCountryLabels(
       countryPoints,
       markers,
       repairedMarkers,
       stageSize.width,
-      stageSize.height,
-      atlas,
       countrySizes,
       routeScreen,
     );
-    if (reused) {
-      countryLayoutCache.current = reused;
-      return reused;
-    }
-    const placed = layoutCountryLabels(
-      countryPoints,
-      markers,
-      repairedMarkers,
-      stageSize.width,
-      stageSize.height,
-      atlas,
-      countrySizes,
-      routeScreen,
-    );
-    countryLayoutCache.current = placed;
-    return placed;
-  }, [countryPoints, markers, repairedMarkers, stageSize, atlas, countrySizes, routeScreen, viewMode]);
+  }, [countryPoints, markers, repairedMarkers, stageSize, countrySizes, routeScreen, viewMode]);
 
   useLayoutEffect(() => {
     const stage = document.querySelector(".globe-stage");
@@ -1295,7 +939,7 @@ export function App({
 
   return (
     <div
-      className="app-shell"
+      className={`app-shell${imageryVisible ? " is-imagery" : ""}`}
       data-app-ready={ready ? "true" : "false"}
       data-view-mode={viewMode}
     >
@@ -1344,6 +988,7 @@ export function App({
           resetToken={resetToken}
           trip={overlay}
           satelliteEnabled={satellite}
+          imageryMode={imageryMode}
           flyToken={flyToken}
           onReady={handleReady}
           onError={handleError}
@@ -1384,6 +1029,28 @@ export function App({
               {country.name}
             </div>
           ))}
+          {clusteredView
+            ? flagGroups.clusters.map((cluster) => {
+                const label = clusterTripLabel(trip?.title ?? null, cluster.count);
+                const labelFits =
+                  cluster.x + 18 + label.length * 7 < stageSize.width - 12 && cluster.y > 28;
+                return (
+                  <button
+                    key={cluster.id}
+                    type="button"
+                    className="flag-cluster"
+                    style={{ left: cluster.x, top: cluster.y }}
+                    aria-label={label}
+                    data-cluster-count={cluster.count}
+                    onClick={() => setFlyToken((value) => value + 1)}
+                  >
+                    <span className="flag-cluster-pin" aria-hidden="true" />
+                    <span className="flag-cluster-badge">{cluster.count}</span>
+                    {labelFits ? <span className="flag-cluster-name">{label}</span> : null}
+                  </button>
+                );
+              })
+            : null}
           {trip?.stops.map((stop) => {
             const marker = repairedMarkers.get(stop.id);
             if (!marker?.visible) return null;
@@ -1460,10 +1127,25 @@ export function App({
         <button
           type="button"
           className="control-button"
-          onClick={() => setResetToken((value) => value + 1)}
+          onClick={() => {
+            setImageryMode("auto");
+            setResetToken((value) => value + 1);
+          }}
         >
           Reset View
         </button>
+        {satellite ? (
+          <button
+            type="button"
+            className="control-button view-toggle"
+            onClick={() => {
+              setSatelliteHintDismissed(true);
+              setImageryMode(imageryVisible ? "map" : "satellite");
+            }}
+          >
+            {imageryVisible ? "Map View" : "Satellite View"}
+          </button>
+        ) : null}
         <button
           type="button"
           className={`control-button${autoRotate ? " is-active" : ""}`}
@@ -1514,7 +1196,7 @@ export function App({
       (viewMode === "trip" || viewMode === "manual") &&
       !imageryVisible &&
       !satelliteHintDismissed ? (
-        <p className="satellite-hint">Zoom In For Satellite View</p>
+        <p className="satellite-hint">Use Satellite View For Imagery</p>
       ) : null}
       <p className="interaction-hint">Drag to rotate · Scroll or pinch to zoom</p>
       <p className="map-attribution">
