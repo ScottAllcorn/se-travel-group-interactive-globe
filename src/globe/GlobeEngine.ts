@@ -22,42 +22,100 @@ import { vectorToLonLat } from "./geo";
 // Natural Earth approaches Regensburg and Budapest stay offset from the OSM
 // centerline by up to about 0.19 deg, so the close-zoom clip has to cover that.
 const CRUISE_RIVER_CLEAR_DEG = 0.22;
+const EXTENSION_RIVER_CLEAR_DEG = 0.03;
+const CRUISE_END_MATCH_DEG = 0.002;
 
-function nearestCruiseDistance(lon: number, lat: number, cruise: LonLat[]): number {
+function nearestLineDistance(lon: number, lat: number, line: LonLat[]): number {
   let min = Number.POSITIVE_INFINITY;
-  for (const point of cruise) {
+  for (const point of line) {
     const distance = Math.hypot(point[0] - lon, point[1] - lat);
     if (distance < min) min = distance;
   }
   return min;
 }
 
-function clipRiverAwayFromCruise(line: LonLat[], cruise: LonLat[]): LonLat[][] {
+function nearPoint(point: LonLat, target: LonLat): boolean {
+  return Math.hypot(point[0] - target[0], point[1] - target[1]) <= CRUISE_END_MATCH_DEG;
+}
+
+function clipRiverAwayFromCruise(
+  line: LonLat[],
+  cruise: LonLat[],
+  extensions: LonLat[][],
+): LonLat[][] {
   const pieces: LonLat[][] = [];
   let current: LonLat[] = [];
+  const cruiseStart = cruise[0];
+  const cruiseEnd = cruise[cruise.length - 1];
+  const continuation = nearPoint(line[0], cruiseStart) ||
+    nearPoint(line[0], cruiseEnd) ||
+    nearPoint(line[line.length - 1], cruiseStart) ||
+    nearPoint(line[line.length - 1], cruiseEnd);
+  const joinFor = (point: LonLat): LonLat | null => {
+    let best: LonLat | null = null;
+    let bestDistance = Number.POSITIVE_INFINITY;
+    for (const extension of extensions) {
+      if (extension.length < 2) continue;
+      const end = extension[extension.length - 1];
+      const distance = Math.hypot(point[0] - end[0], point[1] - end[1]);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = end;
+      }
+    }
+    return best;
+  };
+
+  const hidden = (point: LonLat) => {
+    if (nearestLineDistance(point[0], point[1], cruise) <= CRUISE_RIVER_CLEAR_DEG) return true;
+    if (!continuation) return false;
+    return extensions.some(
+      (extension) => nearestLineDistance(point[0], point[1], extension) <= EXTENSION_RIVER_CLEAR_DEG,
+    );
+  };
+
+  const finishPiece = (piece: LonLat[], attach: boolean) => {
+    if (attach && piece.length > 0) {
+      const join = joinFor(piece[piece.length - 1]);
+      if (join && !nearPoint(piece[piece.length - 1], join)) piece.push(join);
+    }
+    if (piece.length >= 2) pieces.push(piece);
+  };
+
   for (const point of line) {
-    if (nearestCruiseDistance(point[0], point[1], cruise) <= CRUISE_RIVER_CLEAR_DEG) {
-      if (current.length >= 2) pieces.push(current);
+    if (hidden(point)) {
+      if (current.length > 0) finishPiece(current, continuation);
       current = [];
       continue;
     }
+    if (current.length === 0 && continuation) {
+      const join = joinFor(point);
+      if (join) current.push(join);
+    }
     current.push(point);
   }
-  if (current.length >= 2) pieces.push(current);
+  if (current.length > 0) finishPiece(current, false);
   return pieces;
 }
 
-function cruiseRiverOverlay(rivers: LonLat[][]): LonLat[][] {
+function cruiseRiverOverlay(
+  rivers: LonLat[][],
+  extensions: { west: LonLat[]; south: LonLat[] } | undefined,
+): LonLat[][] {
   if (rivers.length === 0) return [];
   let cruise = rivers[0];
   for (const line of rivers) {
     if (line.length > cruise.length) cruise = line;
   }
-  const overlay: LonLat[][] = [];
-  if (cruise.length >= 2) overlay.push(cruise);
+  const extensionLines = [extensions?.west, extensions?.south].filter(
+    (line): line is LonLat[] => Boolean(line && line.length >= 2),
+  );
+  // The orange cruise route already covers this stretch. Drawing the same
+  // centerline again as a pale river leaves a parallel line beside the route.
+  const overlay: LonLat[][] = [...extensionLines];
   for (const line of rivers) {
     if (line === cruise) continue;
-    overlay.push(...clipRiverAwayFromCruise(line, cruise));
+    overlay.push(...clipRiverAwayFromCruise(line, cruise, extensionLines));
   }
   return overlay;
 }
@@ -1031,7 +1089,7 @@ export class GlobeEngine {
       );
       borders.name = "globe-detail-borders";
       const rivers = this.buildFatSegments(
-        densifyPolylinePositions(cruiseRiverOverlay(tile.rivers), RIVER_RADIUS),
+        densifyPolylinePositions(cruiseRiverOverlay(tile.rivers, tile.riverExtensions), RIVER_RADIUS),
         0xd7e7f2,
         RIVER_WIDTH,
         0.9,

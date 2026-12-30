@@ -102,7 +102,7 @@ for (const viewport of viewports) {
   await page.fill("#username", "demo");
   await page.fill("#password", password);
   await page.click("button[type=submit]");
-  await page.waitForSelector(".flag-pin-button", { timeout: 20000 });
+  await page.waitForSelector('[data-app-ready="true"]', { timeout: 30000 });
   await page.waitForFunction(
     () => document.querySelectorAll(".country-label").length >= 4,
     null,
@@ -158,13 +158,40 @@ for (const viewport of viewports) {
         },
       };
     });
+    const chrome = [".trip-footnote", ".route-legend", ".interaction-hint", ".control-dock", ".map-attribution"]
+      .flatMap((selector) => [...document.querySelectorAll(selector)])
+      .map((node) => {
+        const box = node.getBoundingClientRect();
+        return {
+          name: node.className,
+          rect: {
+            x: box.left - stage.left,
+            y: box.top - stage.top,
+            w: box.width,
+            h: box.height,
+          },
+        };
+      })
+      .filter((item) => item.rect.w >= 1 && item.rect.h >= 1);
     return {
       stage: { width: stage.width, height: stage.height },
       route,
       countryLabels,
       stopLabels,
+      chrome,
     };
   });
+
+  const hitsChrome = (rect) =>
+    snapshot.chrome.some((obstacle) => {
+      const pad = 4;
+      return !(
+        rect.x + rect.w <= obstacle.rect.x - pad ||
+        obstacle.rect.x + obstacle.rect.w <= rect.x - pad ||
+        rect.y + rect.h <= obstacle.rect.y - pad ||
+        obstacle.rect.y + obstacle.rect.h <= rect.y - pad
+      );
+    });
 
   const rendered = new Set(snapshot.countryLabels.map((label) => label.name));
   for (const name of ["Hungary", "Slovakia", "Austria", "Germany"]) {
@@ -189,11 +216,13 @@ for (const viewport of viewports) {
       label.rect.x + label.rect.w <= snapshot.stage.width - viewport.edge + 0.5 &&
       label.rect.y + label.rect.h <= snapshot.stage.height - 8;
     const routeOk = !rectHitsRoute(label.rect, snapshot.route, 10);
+    const chromeOk = !hitsChrome(label.rect);
     const boxInside = !outsideSample;
     console.log(
       `${viewport.name}: ${label.name} ${label.lat.toFixed(4)}N ${label.lon.toFixed(4)}E ` +
         `${insideCenter && boxInside ? "box-inside" : "OUTSIDE"} ` +
-        `${routeOk ? "route-clear" : "ROUTE"} ${edgeOk ? "edge-ok" : "EDGE"}`,
+        `${routeOk ? "route-clear" : "ROUTE"} ${edgeOk ? "edge-ok" : "EDGE"} ` +
+        `${chromeOk ? "chrome-clear" : "CHROME"}`,
     );
     if (!insideCenter || !boxInside) failed = true;
     if (!routeOk) {
@@ -202,6 +231,10 @@ for (const viewport of viewports) {
     }
     if (!edgeOk) {
       console.error(`${viewport.name}: ${label.name} label is inside the viewport-edge margin`);
+      failed = true;
+    }
+    if (!chromeOk) {
+      console.error(`${viewport.name}: ${label.name} label overlaps the footnote, legend, hint, or toolbar`);
       failed = true;
     }
   }
@@ -213,8 +246,9 @@ for (const viewport of viewports) {
       label.rect.x + label.rect.w <= snapshot.stage.width - viewport.stopEdge + 0.5 &&
       label.rect.y + label.rect.h <= snapshot.stage.height - 8;
     const routeOk = !rectHitsRoute(label.rect, snapshot.route, 10);
+    const chromeOk = !hitsChrome(label.rect);
     console.log(
-      `${viewport.name}: stop ${label.name} ${routeOk ? "route-clear" : "ROUTE"} ${edgeOk ? "edge-ok" : "EDGE"}`,
+      `${viewport.name}: stop ${label.name} ${routeOk ? "route-clear" : "ROUTE"} ${edgeOk ? "edge-ok" : "EDGE"} ${chromeOk ? "chrome-clear" : "CHROME"}`,
     );
     if (!routeOk) {
       console.error(`${viewport.name}: stop label ${label.name} is within 10px of the route`);
@@ -224,13 +258,76 @@ for (const viewport of viewports) {
       console.error(`${viewport.name}: stop label ${label.name} is inside the viewport-edge margin`);
       failed = true;
     }
+    if (!chromeOk) {
+      console.error(`${viewport.name}: stop label ${label.name} overlaps the footnote, legend, hint, or toolbar`);
+      failed = true;
+    }
   }
   await context.close();
 }
 
+async function checkCloseChrome(viewport) {
+  const context = await browser.newContext({
+    viewport: { width: viewport.width, height: viewport.height },
+    deviceScaleFactor: 2,
+  });
+  const page = await context.newPage();
+  await page.goto(`${baseUrl}/login`);
+  await page.fill("#username", "demo");
+  await page.fill("#password", password);
+  await page.click("button[type=submit]");
+  await page.waitForSelector('[data-app-ready="true"]', { timeout: 30000 });
+  await page.waitForFunction(() => Boolean(document.querySelector("canvas")?.globeSurface));
+  for (let step = 0; step < 12; step += 1) {
+    const state = await page.evaluate(() => {
+      const canvas = document.querySelector("canvas");
+      return {
+        distance: canvas.globeSurface.distance(),
+        point: canvas.globeSurface.project(15.418883, 48.361482),
+      };
+    });
+    if (!state.point || state.distance <= 1.02) break;
+    await page.mouse.move(state.point.x, state.point.y + 24);
+    await page.mouse.wheel(0, -220);
+    await page.waitForTimeout(120);
+  }
+  await page.waitForTimeout(700);
+  const overlaps = await page.evaluate(() => {
+    const chrome = [".trip-footnote", ".route-legend", ".interaction-hint", ".control-dock", ".map-attribution"]
+      .flatMap((selector) => [...document.querySelectorAll(selector)])
+      .map((node) => node.getBoundingClientRect())
+      .filter((box) => box.width >= 1 && box.height >= 1);
+    const labels = [...document.querySelectorAll(".country-label, .flag-label-button")];
+    const hits = [];
+    for (const label of labels) {
+      const box = label.getBoundingClientRect();
+      for (const obstacle of chrome) {
+        const clear =
+          box.right <= obstacle.left - 4 ||
+          obstacle.right <= box.left - 4 ||
+          box.bottom <= obstacle.top - 4 ||
+          obstacle.bottom <= box.top - 4;
+        if (!clear) hits.push(label.textContent || label.getAttribute("data-country"));
+      }
+    }
+    return hits;
+  });
+  if (overlaps.length > 0) {
+    console.error(`${viewport.name} Wachau: labels overlap chrome: ${overlaps.join(", ")}`);
+    failed = true;
+  } else {
+    console.log(`${viewport.name} Wachau: labels stay clear of the footnote, legend, hint, and toolbar`);
+  }
+  await context.close();
+}
+
+for (const viewport of viewports) {
+  await checkCloseChrome(viewport);
+}
+
 await browser.close();
 if (failed) {
-  console.error("A rendered label failed the full-box, route-clearance, or edge-margin check.");
+  console.error("A rendered label failed the full-box, route-clearance, edge-margin, or chrome check.");
   process.exit(1);
 }
-console.log("Every rendered label box stays in its country, clear of the route, and inside the edge margin.");
+console.log("Every rendered label box stays in its country, clear of the route, chrome, and edge margin.");

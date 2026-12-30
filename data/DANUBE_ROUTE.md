@@ -66,7 +66,7 @@ Files:
 - `data/danube-budapest-regensburg.geojson` — 25 m simplified centerline
 - `scripts/build-danube-route.py` — stitch, clip, simplify, and snap
 
-The close-zoom regional river overlay uses this same OpenStreetMap centerline between Budapest and Regensburg. Natural Earth river lines remain outside that stretch.
+The close-zoom regional river overlay uses this same OpenStreetMap centerline between Budapest and Regensburg. Past each cruise end, the pale river follows a short OpenStreetMap main-stream extension from the same relation, retrieved 30 December 2026 with OSM base timestamp `2026-12-30T06:55:31Z`, and then joins the Natural Earth river. The extension query used the bounding box `(47.20,11.40,49.30,19.40)`.
 
 ## Runtime
 

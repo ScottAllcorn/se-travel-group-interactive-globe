@@ -133,6 +133,10 @@ export type DetailTile = {
   coastlines: LonLat[][];
   borders: LonLat[][];
   rivers: LonLat[][];
+  riverExtensions?: {
+    west: LonLat[];
+    south: LonLat[];
+  };
 };
 
 export function densifyPolylinePositions(

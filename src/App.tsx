@@ -298,6 +298,8 @@ function layoutLabels(
     .filter((marker) => marker.visible)
     .slice()
     .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.x - b.x);
+  const stage = document.querySelector(".globe-stage")?.getBoundingClientRect();
+  const chrome = chromeObstacles(stage?.left ?? 0, stage?.top ?? 0);
 
   const sizeFor = (id: string) =>
     sizes.get(id) ?? estimateLabelSize(texts.get(id) ?? "", compact);
@@ -407,6 +409,7 @@ function layoutLabels(
           }
         }
         if (rectHitsRoute(rect, route, 12)) score += 2400;
+        if (hitsChrome(rect, chrome)) score += 2600;
         if (leaderCrossesRoute(origin.x, origin.y, anchor.x, anchor.y, route)) {
           score += 50;
         }
@@ -462,6 +465,7 @@ function layoutLabels(
         const rect = { x: entry.labelX, y: entry.labelY, w: entry.labelW, h: entry.labelH };
         if (visibleMarkers.some((other) => rectsOverlap(rect, flagRect(other), 2))) return true;
         if (rectHitsRoute(rect, route, 12)) return true;
+        if (hitsChrome(rect, chrome)) return true;
         if (
           rect.x < inset ||
           rect.y < inset ||
@@ -507,6 +511,7 @@ function layoutLabels(
               }) * 6;
           }
           if (rectHitsRoute(rect, route, 12)) score += 2400;
+          if (hitsChrome(rect, chrome)) score += 2600;
           if (score < best.score) best = { x, y, score };
         }
       }
@@ -537,6 +542,40 @@ function layoutLabels(
 
 function inflateRect(rect: Rect, pad: number): Rect {
   return { x: rect.x - pad, y: rect.y - pad, w: rect.w + pad * 2, h: rect.h + pad * 2 };
+}
+
+const CHROME_SELECTORS = [
+  ".trip-footnote",
+  ".route-legend",
+  ".interaction-hint",
+  ".control-dock",
+  ".map-attribution",
+];
+
+function chromeObstacles(stageLeft: number, stageTop: number): Rect[] {
+  const obstacles: Rect[] = [];
+  for (const selector of CHROME_SELECTORS) {
+    for (const node of document.querySelectorAll(selector)) {
+      const box = node.getBoundingClientRect();
+      if (box.width < 1 || box.height < 1) continue;
+      obstacles.push(
+        inflateRect(
+          {
+            x: box.left - stageLeft,
+            y: box.top - stageTop,
+            w: box.width,
+            h: box.height,
+          },
+          6,
+        ),
+      );
+    }
+  }
+  return obstacles;
+}
+
+function hitsChrome(rect: Rect, obstacles: Rect[]): boolean {
+  return obstacles.some((obstacle) => overlapArea(rect, obstacle) > 0);
 }
 
 function boxInsideCountry(
@@ -635,6 +674,7 @@ function reuseCountryLabels(
       );
     }
   }
+  occupied.push(...chromeObstacles(stage.left, stage.top));
 
   const next: CountryLabelLayout[] = [];
   for (const cachedLabel of cached) {
@@ -712,6 +752,7 @@ function layoutCountryLabels(
       );
     }
   }
+  occupied.push(...chromeObstacles(stageLeft, stageTop));
 
   for (const country of countries) {
     if (country.opacity < 0.05) continue;
@@ -834,6 +875,7 @@ function stopLabelClear(
   stageWidth: number,
   stageHeight: number,
   inset: number,
+  chrome: Rect[],
 ): boolean {
   if (
     rect.x < inset ||
@@ -844,6 +886,7 @@ function stopLabelClear(
     return false;
   }
   if (rectHitsRoute(rect, route, 12)) return false;
+  if (hitsChrome(rect, chrome)) return false;
   if (markers.some((marker) => marker.visible && rectsOverlap(rect, flagRect(marker), 2))) {
     return false;
   }
@@ -881,6 +924,7 @@ function nudgeStopLabelsForCountries(
   const stage = document.querySelector(".globe-stage")?.getBoundingClientRect();
   const stageLeft = stage?.left ?? 0;
   const stageTop = stage?.top ?? 0;
+  const chrome = chromeObstacles(stageLeft, stageTop);
     const shifts: [number, number][] = [];
     for (let dy = -96; dy <= 96; dy += 8) {
       for (let dx = -96; dx <= 96; dx += 8) {
@@ -910,6 +954,7 @@ function nudgeStopLabelsForCountries(
           };
           if (!boxInsideCountry(atlas, country.name, rect, stageLeft, stageTop)) continue;
           if (rectHitsRoute(rect, route, 12)) continue;
+          if (hitsChrome(rect, chrome)) continue;
           if (
             markers.some(
               (marker) => marker.visible && overlapArea(rect, inflateRect(flagRect(marker), 4)) > 0,
@@ -941,7 +986,7 @@ function nudgeStopLabelsForCountries(
           labelY: label.labelY + dy,
         };
         const rect = { x: moved.labelX, y: moved.labelY, w: moved.labelW, h: moved.labelH };
-        if (!stopLabelClear(rect, id, markers, next, route, stageWidth, stageHeight, inset)) {
+        if (!stopLabelClear(rect, id, markers, next, route, stageWidth, stageHeight, inset, chrome)) {
           continue;
         }
         const marker = markers.find((entry) => entry.id === id);
@@ -1315,7 +1360,10 @@ export function App({
   const openIndustries = industryItems(openStop?.about.industries);
 
   return (
-    <div className="app-shell">
+    <div
+      className="app-shell"
+      data-app-ready={ready && markers.some((marker) => marker.visible) ? "true" : "false"}
+    >
       <div className="globe-stage">
         <GlobeCanvas
           autoRotate={autoRotate}

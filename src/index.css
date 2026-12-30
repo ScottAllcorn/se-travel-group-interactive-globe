@@ -102,7 +102,9 @@ button {
   bottom: 40px;
   z-index: 5;
   display: flex;
-  gap: 10px;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
   transform: translateX(-50%);
 }
 
@@ -128,14 +130,16 @@ button {
   border: 1px solid var(--line);
   background: rgba(14, 14, 14, 0.82);
   color: var(--text);
-  padding: 10px 16px;
+  padding: 10px 14px;
   border-radius: 999px;
   font-size: 12px;
   font-weight: 500;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   text-decoration: none;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
   backdrop-filter: blur(10px);
   transition:
     border-color 160ms ease,
@@ -159,6 +163,8 @@ button {
 .preview-customer {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
+  white-space: nowrap;
   gap: 8px;
   padding: 6px 10px 6px 12px;
   border: 1px solid var(--line);
@@ -678,7 +684,7 @@ button {
 
   .route-legend {
     left: 16px;
-    bottom: 214px;
+    bottom: 292px;
   }
 
   .flag-label-button {

@@ -35,7 +35,7 @@ async function login(page) {
   await page.fill("#username", "demo");
   await page.fill("#password", password);
   await page.click("button[type=submit]");
-  await page.waitForSelector('.flag-pin-button[aria-label^="Budapest"]', { timeout: 20000 });
+  await page.waitForSelector('[data-app-ready="true"]', { timeout: 30000 });
   await page.waitForFunction(() => Boolean(document.querySelector("canvas")?.globeSurface));
   await page.waitForTimeout(400);
 }
