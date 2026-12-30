@@ -156,6 +156,43 @@ button {
   color: var(--gold);
 }
 
+.preview-customer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(14, 14, 14, 0.82);
+  color: var(--text);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  backdrop-filter: blur(10px);
+}
+
+.preview-customer span {
+  color: var(--gold);
+  white-space: nowrap;
+}
+
+.preview-customer select {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  max-width: 160px;
+  cursor: pointer;
+}
+
+.preview-customer select:focus-visible {
+  outline: none;
+  color: var(--gold);
+}
+
 .interaction-hint,
 .phase-note {
   position: absolute;
@@ -587,6 +624,15 @@ button {
     padding: 8px 10px;
     font-size: 11px;
     letter-spacing: 0.04em;
+  }
+
+  .preview-customer {
+    padding: 6px 8px 6px 10px;
+    font-size: 10px;
+  }
+
+  .preview-customer select {
+    max-width: 120px;
   }
 
   .interaction-hint,

@@ -18,7 +18,7 @@ import { renderLoginPage } from "./core/brand";
 import { handleSampleData } from "./core/sample";
 import { existingLoginNames, seedFromSecrets, type SecretMap } from "./core/seed";
 import type { SqlDb } from "./core/sql";
-import { listTrips } from "./core/trips";
+import { listPreviewCustomers, listTrips } from "./core/trips";
 
 export interface Env extends SecretMap {
   DB: D1Database;
@@ -209,7 +209,11 @@ export default {
     }
 
     if (pathname === "/api/trips" && request.method === "GET") {
-      return listTrips(db, user);
+      return listTrips(db, user, request);
+    }
+
+    if (pathname === "/api/preview-customers" && request.method === "GET") {
+      return listPreviewCustomers(db, user);
     }
 
     if (pathname === "/api/satellite-key" && request.method === "GET") {

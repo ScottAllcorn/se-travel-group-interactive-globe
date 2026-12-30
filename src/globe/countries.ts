@@ -238,6 +238,9 @@ function addCandidate(
   lat: number,
 ): void {
   if (!contains(country, lon, lat)) return;
+  // Keep candidate centers far enough inland that a full label box can stay
+  // inside the country instead of only the center point.
+  if (boundaryDistance(country, lon, lat) < 0.03) return;
   const key = `${lon.toFixed(4)},${lat.toFixed(4)}`;
   if (seen.has(key)) return;
   seen.add(key);

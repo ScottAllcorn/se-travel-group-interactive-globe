@@ -19,6 +19,47 @@ import { SatelliteLayer, viewSpanKm } from "./satellite";
 import { GlobeGestures, hitGlobeAt, projectWorld } from "./gestures";
 import { vectorToLonLat } from "./geo";
 
+const CRUISE_RIVER_CLEAR_DEG = 0.045;
+
+function nearestCruiseDistance(lon: number, lat: number, cruise: LonLat[]): number {
+  let min = Number.POSITIVE_INFINITY;
+  for (const point of cruise) {
+    const distance = Math.hypot(point[0] - lon, point[1] - lat);
+    if (distance < min) min = distance;
+  }
+  return min;
+}
+
+function clipRiverAwayFromCruise(line: LonLat[], cruise: LonLat[]): LonLat[][] {
+  const pieces: LonLat[][] = [];
+  let current: LonLat[] = [];
+  for (const point of line) {
+    if (nearestCruiseDistance(point[0], point[1], cruise) <= CRUISE_RIVER_CLEAR_DEG) {
+      if (current.length >= 2) pieces.push(current);
+      current = [];
+      continue;
+    }
+    current.push(point);
+  }
+  if (current.length >= 2) pieces.push(current);
+  return pieces;
+}
+
+function cruiseRiverOverlay(rivers: LonLat[][]): LonLat[][] {
+  if (rivers.length === 0) return [];
+  let cruise = rivers[0];
+  for (const line of rivers) {
+    if (line.length > cruise.length) cruise = line;
+  }
+  const overlay: LonLat[][] = [];
+  if (cruise.length >= 2) overlay.push(cruise);
+  for (const line of rivers) {
+    if (line === cruise) continue;
+    overlay.push(...clipRiverAwayFromCruise(line, cruise));
+  }
+  return overlay;
+}
+
 function nearestIndex(points: LonLat[], target: LonLat): number {
   let best = 0;
   let bestDistance = Number.POSITIVE_INFINITY;
@@ -258,6 +299,7 @@ export class GlobeEngine {
     this.renderer.setClearColor(0x080808, 1);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 3));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.satellite.setAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x080808);
@@ -986,7 +1028,7 @@ export class GlobeEngine {
       );
       borders.name = "globe-detail-borders";
       const rivers = this.buildFatSegments(
-        densifyPolylinePositions(tile.rivers, RIVER_RADIUS),
+        densifyPolylinePositions(cruiseRiverOverlay(tile.rivers), RIVER_RADIUS),
         0xd7e7f2,
         RIVER_WIDTH,
         0.9,

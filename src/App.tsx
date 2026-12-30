@@ -190,8 +190,8 @@ function flagRect(marker: ProjectedMarker): Rect {
   };
 }
 
-function rectHitsRoute(rect: Rect, route: ScreenPoint[]): boolean {
-  const padded = { x: rect.x - 3, y: rect.y - 3, w: rect.w + 6, h: rect.h + 6 };
+function rectHitsRoute(rect: Rect, route: ScreenPoint[], pad = 10): boolean {
+  const padded = { x: rect.x - pad, y: rect.y - pad, w: rect.w + pad * 2, h: rect.h + pad * 2 };
   for (let i = 0; i < route.length - 1; i += 1) {
     const a = route[i];
     const b = route[i + 1];
@@ -244,7 +244,7 @@ function layoutLabels(
   texts: Map<string, string>,
 ): Map<string, LabelLayout> {
   const compact = stageWidth < 760;
-  const inset = compact ? 16 : 10;
+  const inset = compact ? 18 : 16;
   const placed: LabelLayout[] = [];
   const visibleMarkers = markers
     .filter((marker) => marker.visible)
@@ -354,7 +354,7 @@ function layoutLabels(
             score += 220;
           }
         }
-        if (rectHitsRoute(rect, route)) score += 220;
+        if (rectHitsRoute(rect, route, 10)) score += 2400;
         if (leaderCrossesRoute(origin.x, origin.y, anchor.x, anchor.y, route)) {
           score += 50;
         }
@@ -409,6 +409,15 @@ function layoutLabels(
       const collides = () => {
         const rect = { x: entry.labelX, y: entry.labelY, w: entry.labelW, h: entry.labelH };
         if (visibleMarkers.some((other) => rectsOverlap(rect, flagRect(other), 2))) return true;
+        if (rectHitsRoute(rect, route, 10)) return true;
+        if (
+          rect.x < inset ||
+          rect.y < inset ||
+          rect.x + rect.w > stageWidth - inset ||
+          rect.y + rect.h > stageHeight - inset
+        ) {
+          return true;
+        }
         return placed.some((other) => {
           if (other.id === entry.id || !other.showLabels) return false;
           return rectsOverlap(
@@ -445,7 +454,7 @@ function layoutLabels(
                 h: other.labelH,
               }) * 6;
           }
-          if (rectHitsRoute(rect, route)) score += 30;
+          if (rectHitsRoute(rect, route, 10)) score += 2400;
           if (score < best.score) best = { x, y, score };
         }
       }
@@ -474,6 +483,44 @@ function layoutLabels(
   return new Map(placed.map((entry) => [entry.id, entry]));
 }
 
+function inflateRect(rect: Rect, pad: number): Rect {
+  return { x: rect.x - pad, y: rect.y - pad, w: rect.w + pad * 2, h: rect.h + pad * 2 };
+}
+
+function boxInsideCountry(
+  atlas: CountryAtlas,
+  name: string,
+  rect: Rect,
+  stageLeft: number,
+  stageTop: number,
+): boolean {
+  const canvas = document.querySelector("canvas") as
+    | (HTMLCanvasElement & {
+        globeSurface?: {
+          pick: (clientX: number, clientY: number) => { lon: number; lat: number } | null;
+        };
+      })
+    | null;
+  const pick = canvas?.globeSurface?.pick;
+  if (!pick) return false;
+  const samples: [number, number][] = [
+    [rect.x, rect.y],
+    [rect.x + rect.w, rect.y],
+    [rect.x, rect.y + rect.h],
+    [rect.x + rect.w, rect.y + rect.h],
+    [rect.x + rect.w / 2, rect.y],
+    [rect.x + rect.w / 2, rect.y + rect.h],
+    [rect.x, rect.y + rect.h / 2],
+    [rect.x + rect.w, rect.y + rect.h / 2],
+    [rect.x + rect.w / 2, rect.y + rect.h / 2],
+  ];
+  for (const [x, y] of samples) {
+    const hit = pick(stageLeft + x, stageTop + y);
+    if (!hit || !countryContains(atlas, name, hit.lon, hit.lat)) return false;
+  }
+  return true;
+}
+
 function layoutCountryLabels(
   countries: ProjectedCountry[],
   markers: ProjectedMarker[],
@@ -482,17 +529,23 @@ function layoutCountryLabels(
   stageHeight: number,
   atlas: CountryAtlas | null,
   sizes: Record<string, LabelSize>,
+  route: ScreenPoint[],
 ): CountryLabelLayout[] {
   if (!atlas) return [];
   const compact = stageWidth < 760;
   const placed: CountryLabelLayout[] = [];
   const occupied: Rect[] = [];
+  const stage = document.querySelector(".globe-stage")?.getBoundingClientRect();
+  const stageLeft = stage?.left ?? 0;
+  const stageTop = stage?.top ?? 0;
   for (const marker of markers) {
-    if (marker.visible) occupied.push(flagRect(marker));
+    if (marker.visible) occupied.push(inflateRect(flagRect(marker), 4));
   }
   for (const label of labels.values()) {
     if (label.visible && label.showLabels) {
-      occupied.push({ x: label.labelX, y: label.labelY, w: label.labelW, h: label.labelH });
+      occupied.push(
+        inflateRect({ x: label.labelX, y: label.labelY, w: label.labelW, h: label.labelH }, 4),
+      );
     }
   }
 
@@ -504,7 +557,7 @@ function layoutCountryLabels(
     const measured = sizes[country.name];
     const w = measured?.w ?? Math.ceil(text.length * fontSize * (0.72 + tracking) + 8);
     const h = measured?.h ?? Math.ceil(fontSize + 6);
-    const edge = compact ? 12 : 16;
+    const edge = compact ? 16 : 18;
     const bottomReserve = compact ? 92 : 64;
     let best: CountryLabelLayout | null = null;
     let bestScore = Number.POSITIVE_INFINITY;
@@ -519,21 +572,29 @@ function layoutCountryLabels(
       };
       if (
         rect.x < edge ||
-        rect.y < 10 ||
+        rect.y < edge ||
         rect.x + rect.w > stageWidth - edge ||
         rect.y + rect.h > stageHeight - bottomReserve
       ) {
         continue;
       }
+      if (rectHitsRoute(rect, route, 10)) continue;
+      if (!boxInsideCountry(atlas, country.name, rect, stageLeft, stageTop)) continue;
       if (occupied.some((other) => overlapArea(rect, other) > 0)) continue;
       if (
         placed.some((other) =>
-          overlapArea(rect, {
-            x: other.x - other.w / 2,
-            y: other.y - other.h / 2,
-            w: other.w,
-            h: other.h,
-          }) > 0,
+          overlapArea(
+            rect,
+            inflateRect(
+              {
+                x: other.x - other.w / 2,
+                y: other.y - other.h / 2,
+                w: other.w,
+                h: other.h,
+              },
+              4,
+            ),
+          ) > 0,
         )
       ) {
         continue;
@@ -577,6 +638,10 @@ export function App({
   const [satelliteKey, setSatelliteKey] = useState<string | null>(null);
   const [imageryVisible, setImageryVisible] = useState(false);
   const [trips, setTrips] = useState<TripRecord[]>([]);
+  const [previewCustomers, setPreviewCustomers] = useState<
+    { id: string; name: string; tripCount: number }[]
+  >([]);
+  const [previewCustomerId, setPreviewCustomerId] = useState<string | null>(null);
   const [markers, setMarkers] = useState<ProjectedMarker[]>([]);
   const [routeScreen, setRouteScreen] = useState<ScreenPoint[]>([]);
   const [countryPoints, setCountryPoints] = useState<ProjectedCountry[]>([]);
@@ -614,15 +679,6 @@ export function App({
 
   useEffect(() => {
     let cancelled = false;
-    void fetch("/api/trips", { cache: "no-store" }).then(async (response) => {
-      if (response.status === 401) {
-        window.location.href = "/login";
-        return;
-      }
-      if (!response.ok) return;
-      const data = (await response.json()) as { trips: TripRecord[] };
-      if (!cancelled) setTrips(data.trips ?? []);
-    });
     void loadCountryAtlas()
       .then((next) => {
         if (!cancelled) setAtlas(next);
@@ -634,6 +690,58 @@ export function App({
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (role !== "admin") {
+      setPreviewCustomers([]);
+      setPreviewCustomerId(null);
+      return;
+    }
+    let cancelled = false;
+    void fetch("/api/preview-customers", { cache: "no-store" }).then(async (response) => {
+      if (response.status === 401) {
+        window.location.href = "/login";
+        return;
+      }
+      if (!response.ok) return;
+      const data = (await response.json()) as {
+        customers?: { id: string; name: string; tripCount: number }[];
+      };
+      if (!cancelled) setPreviewCustomers(data.customers ?? []);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [role]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const params = new URLSearchParams();
+    if (role === "admin" && previewCustomerId) params.set("customerId", previewCustomerId);
+    const query = params.toString();
+    void fetch(`/api/trips${query ? `?${query}` : ""}`, { cache: "no-store" }).then(
+      async (response) => {
+        if (response.status === 401) {
+          window.location.href = "/login";
+          return;
+        }
+        if (!response.ok) return;
+        const data = (await response.json()) as {
+          trips: TripRecord[];
+          customerId?: string | null;
+        };
+        if (cancelled) return;
+        setTrips(data.trips ?? []);
+        setOpenStopId(null);
+        if (role === "admin" && data.customerId && data.customerId !== previewCustomerId) {
+          setPreviewCustomerId(data.customerId);
+        }
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [role, previewCustomerId]);
 
   useEffect(() => {
     if (role !== "admin") {
@@ -740,8 +848,9 @@ export function App({
         stageSize.height,
         atlas,
         countrySizes,
+        routeScreen,
       ),
-    [countryPoints, markers, laidOutMarkers, stageSize, atlas, countrySizes],
+    [countryPoints, markers, laidOutMarkers, stageSize, atlas, countrySizes, routeScreen],
   );
 
   useLayoutEffect(() => {
@@ -963,6 +1072,22 @@ export function App({
         >
           {autoRotate ? "Auto-Rotate On" : "Auto-Rotate"}
         </button>
+        {role === "admin" ? (
+          <label className="preview-customer">
+            <span>Preview Customer</span>
+            <select
+              value={previewCustomerId ?? ""}
+              onChange={(event) => setPreviewCustomerId(event.target.value || null)}
+              aria-label="Preview Customer"
+            >
+              {previewCustomers.map((customer) => (
+                <option key={customer.id} value={customer.id}>
+                  {customer.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         {role === "admin" ? (
           <button
             type="button"

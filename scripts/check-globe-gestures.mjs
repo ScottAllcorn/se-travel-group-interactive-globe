@@ -209,10 +209,39 @@ for (const viewport of viewports) {
     } else {
       const left = { x: beforePinch.mid.x - 70, y: beforePinch.mid.y, id: 1 };
       const right = { x: beforePinch.mid.x + 70, y: beforePinch.mid.y, id: 2 };
+      await page.evaluate(() => {
+        window.__zoomSamples = [];
+        const canvas = document.querySelector("canvas");
+        const tick = () => {
+          window.__zoomSamples.push(canvas.globeSurface.distance());
+          window.__zoomRaf = requestAnimationFrame(tick);
+        };
+        tick();
+      });
       await dispatchTouch(client, "touchStart", [left]);
       await dispatchTouch(client, "touchStart", [left, right]);
+      await dispatchTouch(client, "touchMove", [
+        { x: beforePinch.mid.x - 64, y: beforePinch.mid.y, id: 1 },
+        { x: beforePinch.mid.x + 64, y: beforePinch.mid.y, id: 2 },
+      ]);
+      await page.waitForTimeout(180);
+      const smallStep = await page.evaluate(() => {
+        cancelAnimationFrame(window.__zoomRaf);
+        return window.__zoomSamples ?? [];
+      });
+      let maxStep = 0;
+      for (let i = 1; i < smallStep.length; i += 1) {
+        const previous = smallStep[i - 1];
+        if (previous > 0) maxStep = Math.max(maxStep, Math.abs(smallStep[i] - previous) / previous);
+      }
+      console.log(
+        `${viewport.name}: small pinch step max frame zoom change ${(maxStep * 100).toFixed(1)}% over ${smallStep.length} frames`,
+      );
+      if (maxStep > 0.15) {
+        fail(`${viewport.name}: small pinch step changed zoom ${(maxStep * 100).toFixed(1)}% in one frame`);
+      }
       for (let step = 1; step <= 6; step += 1) {
-        const spread = 70 - step * 7;
+        const spread = 64 - step * 6;
         await dispatchTouch(client, "touchMove", [
           { x: beforePinch.mid.x - spread, y: beforePinch.mid.y, id: 1 },
           { x: beforePinch.mid.x + spread, y: beforePinch.mid.y, id: 2 },
@@ -220,7 +249,7 @@ for (const viewport of viewports) {
       }
       await dispatchTouch(client, "touchEnd", [{ x: beforePinch.mid.x + 28, y: beforePinch.mid.y, id: 2 }]);
       await dispatchTouch(client, "touchEnd", []);
-      await page.waitForTimeout(200);
+      await page.waitForTimeout(280);
       const afterPinch = await page.evaluate(({ lon, lat, mid }) => {
         const canvas = document.querySelector("canvas");
         return {

@@ -2,7 +2,7 @@
 
 The interactive 3D wireframe globe sits behind an app-owned sign-in. It supports drag rotation, zoom, reset view, a gentle auto-rotate toggle, and sign-out.
 
-Trip records are stored per customer in D1. The globe loads only the signed-in user's own customer trips through `/api/trips`. A removable sample Danube cruise can be seeded for the Demo Client. See `DEPLOY.md` for seed and removal commands.
+Trip records are stored per customer in D1. Customers load only their own trips through `/api/trips`. A signed-in admin can preview any customer's trips with the read-only Preview Customer control; the Worker enforces that authorization. A removable sample Danube cruise can be seeded for the Demo Client. See `DEPLOY.md` for seed and removal commands.
 
 Map outlines use Natural Earth vector data: 50m country outlines when zoomed out, and a lazy-loaded 10m regional tile for coastlines, borders, and rivers when zoomed in. The sample cruise route is the OpenStreetMap Danube main-stream centerline from Budapest to Regensburg, credited as © OpenStreetMap contributors. Country names come from a simplified Natural Earth 10m polygon set: the globe intersects each trip route and its stops with those polygons at runtime. Sources are in `data/MAP_SOURCES.md` and `data/DANUBE_ROUTE.md`. Admins can turn on a Satellite Preview; customers do not receive that layer or the Esri key.
 

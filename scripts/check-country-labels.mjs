@@ -39,6 +39,47 @@ function readPassword() {
   return line.slice("GLOBE_DEMO_PASSWORD=".length);
 }
 
+function rectHitsRoute(rect, route, pad) {
+  const padded = { x: rect.x - pad, y: rect.y - pad, w: rect.w + pad * 2, h: rect.h + pad * 2 };
+  for (let i = 0; i < route.length - 1; i += 1) {
+    const a = route[i];
+    const b = route[i + 1];
+    if (lineHitsRect(a.x, a.y, b.x, b.y, padded)) return true;
+    if (
+      a.x >= padded.x &&
+      a.x <= padded.x + padded.w &&
+      a.y >= padded.y &&
+      a.y <= padded.y + padded.h
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function lineHitsRect(x1, y1, x2, y2, rect) {
+  const left = rect.x;
+  const right = rect.x + rect.w;
+  const top = rect.y;
+  const bottom = rect.y + rect.h;
+  if (x1 >= left && x1 <= right && y1 >= top && y1 <= bottom) return true;
+  if (x2 >= left && x2 <= right && y2 >= top && y2 <= bottom) return true;
+  return (
+    segmentsIntersect(x1, y1, x2, y2, left, top, right, top) ||
+    segmentsIntersect(x1, y1, x2, y2, right, top, right, bottom) ||
+    segmentsIntersect(x1, y1, x2, y2, right, bottom, left, bottom) ||
+    segmentsIntersect(x1, y1, x2, y2, left, bottom, left, top)
+  );
+}
+
+function segmentsIntersect(ax, ay, bx, by, cx, cy, dx, dy) {
+  const det = (bx - ax) * (dy - cy) - (by - ay) * (dx - cx);
+  if (Math.abs(det) < 1e-9) return false;
+  const t = ((cx - ax) * (dy - cy) - (cy - ay) * (dx - cx)) / det;
+  const u = ((cx - ax) * (by - ay) - (cy - ay) * (bx - ax)) / det;
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1;
+}
+
 const password = readPassword();
 const browser = await chromium.launch({
   headless: true,
@@ -46,8 +87,8 @@ const browser = await chromium.launch({
 });
 
 const viewports = [
-  { name: "desktop", width: 1440, height: 900 },
-  { name: "mobile", width: 390, height: 844 },
+  { name: "desktop", width: 1440, height: 900, edge: 18, stopEdge: 16 },
+  { name: "mobile", width: 390, height: 844, edge: 16, stopEdge: 18 },
 ];
 
 let failed = false;
@@ -62,39 +103,129 @@ for (const viewport of viewports) {
   await page.fill("#password", password);
   await page.click("button[type=submit]");
   await page.waitForSelector(".country-label", { timeout: 15000 });
-  await page.waitForTimeout(800);
-  const labels = await page.$$eval(".country-label", (nodes) =>
-    nodes.map((node) => ({
-      name: node.getAttribute("data-country"),
-      lon: Number(node.getAttribute("data-lon")),
-      lat: Number(node.getAttribute("data-lat")),
-    })),
-  );
-  const rendered = new Set(labels.map((label) => label.name));
+  await page.waitForFunction(() => Boolean(document.querySelector("canvas")?.globeSurface));
+  await page.waitForTimeout(900);
+  const snapshot = await page.evaluate(async () => {
+    const stage = document.querySelector(".globe-stage").getBoundingClientRect();
+    const canvas = document.querySelector("canvas");
+    const surface = canvas.globeSurface;
+    const trips = await fetch("/api/trips", { cache: "no-store" }).then((response) => response.json());
+    const route = (trips.trips?.[0]?.route ?? [])
+      .map(([lon, lat]) => surface.project(lon, lat))
+      .filter(Boolean)
+      .map((point) => ({ x: point.x - stage.left, y: point.y - stage.top }));
+    const countryLabels = [...document.querySelectorAll(".country-label")].map((node) => {
+      const box = node.getBoundingClientRect();
+      const rect = {
+        x: box.left - stage.left,
+        y: box.top - stage.top,
+        w: box.width,
+        h: box.height,
+      };
+      const samples = [
+        [rect.x, rect.y],
+        [rect.x + rect.w, rect.y],
+        [rect.x, rect.y + rect.h],
+        [rect.x + rect.w, rect.y + rect.h],
+        [rect.x + rect.w / 2, rect.y],
+        [rect.x + rect.w / 2, rect.y + rect.h],
+        [rect.x, rect.y + rect.h / 2],
+        [rect.x + rect.w, rect.y + rect.h / 2],
+        [rect.x + rect.w / 2, rect.y + rect.h / 2],
+      ].map(([x, y]) => surface.pick(stage.left + x, stage.top + y));
+      return {
+        name: node.getAttribute("data-country"),
+        lon: Number(node.getAttribute("data-lon")),
+        lat: Number(node.getAttribute("data-lat")),
+        rect,
+        samples,
+      };
+    });
+    const stopLabels = [...document.querySelectorAll(".flag-label-button")].map((node) => {
+      const box = node.getBoundingClientRect();
+      return {
+        name: node.textContent,
+        rect: {
+          x: box.left - stage.left,
+          y: box.top - stage.top,
+          w: box.width,
+          h: box.height,
+        },
+      };
+    });
+    return {
+      stage: { width: stage.width, height: stage.height },
+      route,
+      countryLabels,
+      stopLabels,
+    };
+  });
+
+  const rendered = new Set(snapshot.countryLabels.map((label) => label.name));
   for (const name of ["Hungary", "Slovakia", "Austria", "Germany"]) {
     if (!rendered.has(name)) {
       console.error(`${viewport.name}: ${name} label was not rendered`);
       failed = true;
     }
   }
-  for (const label of labels) {
-    const inside =
+
+  for (const label of snapshot.countryLabels) {
+    const insideCenter =
       Boolean(label.name) &&
       Number.isFinite(label.lon) &&
       Number.isFinite(label.lat) &&
       countryContains(label.name, label.lon, label.lat);
-    const result = inside ? "inside" : "OUTSIDE";
-    console.log(
-      `${viewport.name}: ${label.name} ${label.lat.toFixed(4)}N ${label.lon.toFixed(4)}E ${result}`,
+    const outsideSample = label.samples.find(
+      (sample) => !sample || !countryContains(label.name, sample.lon, sample.lat),
     );
-    if (!inside) failed = true;
+    const edgeOk =
+      label.rect.x >= viewport.edge - 0.5 &&
+      label.rect.y >= viewport.edge - 0.5 &&
+      label.rect.x + label.rect.w <= snapshot.stage.width - viewport.edge + 0.5 &&
+      label.rect.y + label.rect.h <= snapshot.stage.height - 8;
+    const routeOk = !rectHitsRoute(label.rect, snapshot.route, 10);
+    const boxInside = !outsideSample;
+    console.log(
+      `${viewport.name}: ${label.name} ${label.lat.toFixed(4)}N ${label.lon.toFixed(4)}E ` +
+        `${insideCenter && boxInside ? "box-inside" : "OUTSIDE"} ` +
+        `${routeOk ? "route-clear" : "ROUTE"} ${edgeOk ? "edge-ok" : "EDGE"}`,
+    );
+    if (!insideCenter || !boxInside) failed = true;
+    if (!routeOk) {
+      console.error(`${viewport.name}: ${label.name} label is within 10px of the route`);
+      failed = true;
+    }
+    if (!edgeOk) {
+      console.error(`${viewport.name}: ${label.name} label is inside the viewport-edge margin`);
+      failed = true;
+    }
+  }
+
+  for (const label of snapshot.stopLabels) {
+    const edgeOk =
+      label.rect.x >= viewport.stopEdge - 0.5 &&
+      label.rect.y >= viewport.stopEdge - 0.5 &&
+      label.rect.x + label.rect.w <= snapshot.stage.width - viewport.stopEdge + 0.5 &&
+      label.rect.y + label.rect.h <= snapshot.stage.height - 8;
+    const routeOk = !rectHitsRoute(label.rect, snapshot.route, 10);
+    console.log(
+      `${viewport.name}: stop ${label.name} ${routeOk ? "route-clear" : "ROUTE"} ${edgeOk ? "edge-ok" : "EDGE"}`,
+    );
+    if (!routeOk) {
+      console.error(`${viewport.name}: stop label ${label.name} is within 10px of the route`);
+      failed = true;
+    }
+    if (!edgeOk) {
+      console.error(`${viewport.name}: stop label ${label.name} is inside the viewport-edge margin`);
+      failed = true;
+    }
   }
   await context.close();
 }
 
 await browser.close();
 if (failed) {
-  console.error("A rendered country label fell outside its country.");
+  console.error("A rendered label failed the full-box, route-clearance, or edge-margin check.");
   process.exit(1);
 }
-console.log("Every rendered country label falls inside its country.");
+console.log("Every rendered label box stays in its country, clear of the route, and inside the edge margin.");

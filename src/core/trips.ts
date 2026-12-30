@@ -43,17 +43,80 @@ function parseJson<T>(value: string | null, fallback: T): T {
   }
 }
 
-export async function listTrips(
+const DEMO_CUSTOMER_ID = "00000000-0000-4000-8000-000000000001";
+
+function noStoreJson(data: unknown, status = 200): Response {
+  return Response.json(data, {
+    status,
+    headers: { "Cache-Control": "private, no-store" },
+  });
+}
+
+export async function listPreviewCustomers(
   db: SqlDb,
   user: SessionUser,
 ): Promise<Response> {
-  // Admins without a customer see no trips. The globe shows only the
-  // signed-in user's own customer records.
-  if (!user.customerId) {
-    return Response.json(
-      { trips: [] },
-      { headers: { "Cache-Control": "private, no-store" } },
+  if (user.role !== "admin") {
+    return noStoreJson({ error: "forbidden" }, 403);
+  }
+  const customers = await db.all<{ id: string; display_name: string; trip_count: number }>(
+    `select c.id, c.display_name, count(t.id) as trip_count
+       from customers c
+       left join trips t on t.customer_id = c.id
+      group by c.id, c.display_name
+      order by c.display_name asc`,
+  );
+  return noStoreJson({
+    customers: customers.map((customer) => ({
+      id: customer.id,
+      name: customer.display_name,
+      tripCount: Number(customer.trip_count) || 0,
+    })),
+  });
+}
+
+async function adminPreviewCustomerId(
+  db: SqlDb,
+  requested: string | null,
+): Promise<string | null> {
+  if (requested) {
+    const match = await db.all<{ id: string }>(
+      "select id from customers where id = ?",
+      [requested],
     );
+    return match[0]?.id ?? null;
+  }
+  const withTrips = await db.all<{ customer_id: string; trip_count: number }>(
+    `select customer_id, count(*) as trip_count
+       from trips
+      group by customer_id`,
+  );
+  if (withTrips.length === 1) return withTrips[0].customer_id;
+  const demo = withTrips.find((row) => row.customer_id === DEMO_CUSTOMER_ID);
+  if (demo) return DEMO_CUSTOMER_ID;
+  return withTrips[0]?.customer_id ?? null;
+}
+
+export async function listTrips(
+  db: SqlDb,
+  user: SessionUser,
+  request: Request,
+): Promise<Response> {
+  const requested = new URL(request.url).searchParams.get("customerId");
+  let customerId = user.customerId;
+
+  if (user.role === "admin") {
+    customerId = await adminPreviewCustomerId(db, requested);
+    if (requested && !customerId) {
+      return noStoreJson({ error: "customer not found" }, 404);
+    }
+  } else if (requested && requested !== user.customerId) {
+    return noStoreJson({ error: "forbidden" }, 403);
+  }
+
+  // Customers stay scoped to their own customer. Admins may preview one customer.
+  if (!customerId) {
+    return noStoreJson({ trips: [], customerId: null });
   }
 
   const trips = await db.all<TripRow>(
@@ -61,7 +124,7 @@ export async function listTrips(
        from trips
       where customer_id = ?
       order by created_at desc`,
-    [user.customerId],
+    [customerId],
   );
 
   const payload = [];
@@ -109,8 +172,5 @@ export async function listTrips(
     });
   }
 
-  return Response.json(
-    { trips: payload },
-    { headers: { "Cache-Control": "private, no-store" } },
-  );
+  return noStoreJson({ trips: payload, customerId });
 }

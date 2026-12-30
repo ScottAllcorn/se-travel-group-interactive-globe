@@ -41,7 +41,7 @@ The globe draws vector outlines for coastlines, borders, rivers, and the cruise 
 - Tile endpoint: `https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}`
 - The browser loads tiles directly from Esri. The Worker does not proxy or cache them.
 - The preview is off by default and is available only to signed-in admins.
-- Imagery fades in when the view spans under about 150 km and is fully visible at or below 100 km. Tiles load only for the visible area, at most 36 at a time, with concurrency 4.
+- Imagery fades in when the view spans under about 250 km and is fully visible at or below 150 km. Tiles load only for the visible area, at most 36 at a time, with concurrency 4.
 - Credit shown while imagery is visible: Powered by Esri | Esri, Vantor, Earthstar Geographics, and the GIS User Community
 
 ## License
@@ -56,4 +56,4 @@ Suggested citation: Made with Natural Earth. Free vector and raster map data @ n
 
 ## Rendering
 
-Outlines, the Danube, and the cruise route are drawn as screen-space lines with a constant pixel width. When the camera is close, the globe switches from the 50m world outlines to the 10m regional tile. The `imagery-layer` group can fade in Esri World Imagery for an admin satellite preview while the vector outlines, river, route, flags, and labels stay on top.
+Outlines, the Danube, and the cruise route are drawn as screen-space lines with a constant pixel width. When the camera is close, the globe switches from the 50m world outlines to the 10m regional tile. On that close view, Natural Earth river segments that sit on the Budapest–Regensburg cruise stretch are omitted so the pale river overlay follows the OpenStreetMap centerline. The `imagery-layer` group can fade in Esri World Imagery for an admin satellite preview while the vector outlines, river, route, flags, and labels stay on top.

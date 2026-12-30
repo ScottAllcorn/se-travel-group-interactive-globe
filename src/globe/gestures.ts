@@ -1,6 +1,7 @@
 import * as THREE from "three";
 
 const TAP_PX = 6;
+const MAX_PINCH_STEP = 0.14;
 const VELOCITY_WINDOW_MS = 90;
 const MAX_SPEED_PX_MS = 1.6;
 const INERTIA_DECAY_MS = 110;
@@ -84,6 +85,8 @@ export class GlobeGestures {
   private startY = 0;
   private pinchDistance = 0;
   private pinchCameraDistance = 0;
+  private pinchTarget: number | null = null;
+  private pinchMid: { x: number; y: number } | null = null;
   private pinchGrab: THREE.Vector3 | null = null;
   private inertiaX = 0;
   private inertiaY = 0;
@@ -122,6 +125,19 @@ export class GlobeGestures {
   }
 
   update(now: number): void {
+    if (this.pinchTarget != null) {
+      this.easePinch();
+      if (this.mode === "pinch" && this.pinchGrab && this.pinchMid) {
+        this.alignGrab(this.pinchGrab, this.pinchMid.x, this.pinchMid.y);
+      }
+      if (
+        this.mode !== "pinch" &&
+        Math.abs(this.host.camera.position.length() - this.pinchTarget) < 0.0004
+      ) {
+        this.pinchTarget = null;
+        this.pinchMid = null;
+      }
+    }
     if (!this.inertiaActive || this.mode !== "idle") return;
     const dt = Math.min(32, Math.max(0, now - this.lastInertiaAt));
     this.lastInertiaAt = now;
@@ -157,6 +173,8 @@ export class GlobeGestures {
     if (event.pointerType === "mouse" && event.button !== 0) return;
     event.preventDefault();
     this.stopInertia();
+    this.pinchTarget = null;
+    this.pinchMid = null;
     this.host.canvas.setPointerCapture(event.pointerId);
     this.pointers.set(event.pointerId, {
       id: event.pointerId,
@@ -221,11 +239,14 @@ export class GlobeGestures {
       this.samples.length = 0;
       this.samples.push({ x: remaining.x, y: remaining.y, t: event.timeStamp });
       this.pinchGrab = null;
+      this.pinchTarget = null;
+      this.pinchMid = null;
       return;
     }
     const wasDrag = this.mode === "drag" && this.moved;
     this.mode = "idle";
     this.pinchGrab = null;
+    this.pinchMid = null;
     if (!wasDrag) {
       this.grab = null;
       this.samples.length = 0;
@@ -238,6 +259,7 @@ export class GlobeGestures {
   private onWheel = (event: WheelEvent): void => {
     event.preventDefault();
     this.stopInertia();
+    this.pinchTarget = null;
     const grab = this.pick(event.clientX, event.clientY);
     const factor = Math.exp(event.deltaY * 0.0015);
     this.setDistance(this.host.camera.position.length() * factor);
@@ -254,6 +276,8 @@ export class GlobeGestures {
     this.stopInertia();
     this.pinchDistance = Math.max(1, distance(points[0], points[1]));
     this.pinchCameraDistance = this.host.camera.position.length();
+    this.pinchTarget = this.pinchCameraDistance;
+    this.pinchMid = mid;
     this.pinchGrab = this.pick(mid.x, mid.y);
     this.grab = null;
     this.samples.length = 0;
@@ -265,10 +289,28 @@ export class GlobeGestures {
     if (this.mode !== "pinch" || this.pinchDistance <= 0) this.beginPinch();
     const mid = midpoint(points[0], points[1]);
     const fingerDistance = Math.max(1, distance(points[0], points[1]));
-    const nextDistance = this.pinchCameraDistance * (this.pinchDistance / fingerDistance);
-    this.setDistance(nextDistance);
+    this.pinchMid = mid;
+    this.pinchTarget = this.clampDistance(
+      this.pinchCameraDistance * (this.pinchDistance / fingerDistance),
+    );
+    this.easePinch();
     if (this.pinchGrab) this.alignGrab(this.pinchGrab, mid.x, mid.y);
     this.host.onCameraChange();
+  }
+
+  private easePinch(): void {
+    if (this.pinchTarget == null) return;
+    const current = this.host.camera.position.length();
+    const min = current * (1 - MAX_PINCH_STEP);
+    const max = current * (1 + MAX_PINCH_STEP);
+    const next = Math.min(max, Math.max(min, this.pinchTarget));
+    if (Math.abs(next - current) < 1e-6) return;
+    this.setDistance(next);
+    this.host.onCameraChange();
+  }
+
+  private clampDistance(distance: number): number {
+    return Math.min(this.host.maxDistance(), Math.max(this.host.minDistance(), distance));
   }
 
   private beginInertia(now: number): void {

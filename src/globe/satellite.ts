@@ -7,8 +7,10 @@ const MAX_CONCURRENT = 4;
 const MAX_TILES = 36;
 const MIN_ZOOM = 4;
 const MAX_ZOOM = 16;
-const SPAN_FULL_KM = 100;
-const SPAN_OFF_KM = 150;
+const SPAN_FULL_KM = 150;
+const SPAN_OFF_KM = 250;
+const TILE_PIXELS = 256;
+const TILE_OVERLAP = 0.004;
 const TILE_CACHE = 48;
 const EARTH_KM = 6371;
 
@@ -139,19 +141,36 @@ function chooseZoom(spanKm: number, widthPx: number, lat: number): number {
 
 function buildTileMesh(z: number, x: number, y: number, material: THREE.Material): THREE.Mesh {
   const bounds = tileLonLatBounds(z, x, y);
+  const lonPad = (bounds.east - bounds.west) * TILE_OVERLAP;
+  const latPad = (bounds.north - bounds.south) * TILE_OVERLAP;
+  const west = bounds.west - lonPad;
+  const east = bounds.east + lonPad;
+  const north = bounds.north + latPad;
+  const south = bounds.south - latPad;
   const divisions = 6;
+  const inset = 0.5 / TILE_PIXELS;
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
   for (let row = 0; row <= divisions; row += 1) {
     const v = row / divisions;
-    const lat = bounds.north + (bounds.south - bounds.north) * v;
+    const lat = north + (south - north) * v;
     for (let col = 0; col <= divisions; col += 1) {
-      const u = col / divisions;
-      const lon = bounds.west + (bounds.east - bounds.west) * u;
+      const lon = west + (east - west) * (col / divisions);
       const point = lonLatToVector3(lon, lat, IMAGERY_RADIUS);
       positions.push(point.x, point.y, point.z);
-      uvs.push(u, 1 - v);
+      const u = THREE.MathUtils.clamp(
+        (lon - bounds.west) / (bounds.east - bounds.west || 1),
+        0,
+        1,
+      );
+      const vTex = THREE.MathUtils.clamp(
+        (bounds.north - lat) / (bounds.north - bounds.south || 1),
+        0,
+        1,
+      );
+      // Half-texel inset keeps linear filtering on this tile's edge texels.
+      uvs.push(inset + u * (1 - 2 * inset), inset + (1 - vTex) * (1 - 2 * inset));
     }
   }
   for (let row = 0; row < divisions; row += 1) {
@@ -187,9 +206,14 @@ export class SatelliteLayer {
   private lastRequest = "";
   tilesRequested = 0;
   tilesLoaded = 0;
+  private anisotropy = 4;
 
   constructor() {
     this.group.name = "satellite-tiles";
+  }
+
+  setAnisotropy(value: number): void {
+    this.anisotropy = Math.max(1, value);
   }
 
   setEnabled(enabled: boolean): void {
@@ -305,9 +329,13 @@ export class SatelliteLayer {
         loader.load(url, resolve, undefined, reject);
       });
       texture.colorSpace = THREE.SRGBColorSpace;
-      texture.anisotropy = 4;
+      texture.wrapS = THREE.ClampToEdgeWrapping;
+      texture.wrapT = THREE.ClampToEdgeWrapping;
+      texture.anisotropy = this.anisotropy;
       texture.generateMipmaps = true;
       texture.minFilter = THREE.LinearMipmapLinearFilter;
+      texture.magFilter = THREE.LinearFilter;
+      texture.needsUpdate = true;
       if (!this.enabled) {
         texture.dispose();
         return;
