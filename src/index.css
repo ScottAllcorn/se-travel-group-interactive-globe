@@ -171,6 +171,9 @@ button {
 .interaction-hint {
   left: 28px;
   bottom: 32px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: rgba(8, 8, 8, 0.78);
 }
 
 .phase-note {
@@ -208,6 +211,9 @@ button {
   line-height: 1.45;
   text-align: right;
   pointer-events: none;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(8, 8, 8, 0.78);
 }
 
 .route-legend {
@@ -282,7 +288,9 @@ button {
 }
 
 .flag-pin-button.is-scenic {
-  z-index: 3;
+  width: 24px;
+  height: 46px;
+  z-index: 5;
 }
 
 .flag-pole {
@@ -307,7 +315,11 @@ button {
   box-shadow: 0 0 0 1px rgba(8, 8, 8, 0.35);
 }
 
-.flag-pin-button.is-scenic .flag-pole,
+.flag-pin-button.is-scenic .flag-pole {
+  height: 42px;
+  background: #fff4d2;
+}
+
 .flag-pin-button.is-scenic .flag-cloth {
   background: #fff4d2;
 }
@@ -326,7 +338,7 @@ button {
   font-size: 12px;
   letter-spacing: 0.04em;
   white-space: nowrap;
-  z-index: 2;
+  z-index: 6;
 }
 
 .flag-label-button.is-scenic {
@@ -536,6 +548,8 @@ button {
     bottom: 14px;
     max-width: none;
     text-align: center;
+    padding: 6px 10px;
+    background: rgba(8, 8, 8, 0.82);
   }
 
   .route-legend {

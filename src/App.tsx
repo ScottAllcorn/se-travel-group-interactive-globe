@@ -147,6 +147,35 @@ function leaderCrossesRoute(
   return false;
 }
 
+function flagRect(marker: ProjectedMarker): Rect {
+  const scenic = marker.kind === "scenic";
+  const height = scenic ? 48 : 36;
+  return {
+    x: marker.x - 12,
+    y: marker.y - height,
+    w: 26,
+    h: height + 4,
+  };
+}
+
+function rectHitsRoute(rect: Rect, route: ScreenPoint[]): boolean {
+  const padded = { x: rect.x - 3, y: rect.y - 3, w: rect.w + 6, h: rect.h + 6 };
+  for (let i = 0; i < route.length - 1; i += 1) {
+    const a = route[i];
+    const b = route[i + 1];
+    if (lineHitsRect(a.x, a.y, b.x, b.y, padded)) return true;
+    if (
+      a.x >= padded.x &&
+      a.x <= padded.x + padded.w &&
+      a.y >= padded.y &&
+      a.y <= padded.y + padded.h
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function layoutLabels(
   markers: ProjectedMarker[],
   route: ScreenPoint[],
@@ -154,8 +183,8 @@ function layoutLabels(
   stageHeight: number,
 ): Map<string, LabelLayout> {
   const compact = stageWidth < 760;
-  const labelWidth = compact ? 128 : 164;
-  const labelHeight = compact ? 28 : 28;
+  const labelWidth = compact ? 148 : 176;
+  const labelHeight = compact ? 36 : 30;
   const placed: LabelLayout[] = [];
   const visibleMarkers = markers
     .filter((marker) => marker.visible)
@@ -164,33 +193,50 @@ function layoutLabels(
 
   visibleMarkers.forEach((marker, index) => {
     const preferAbove = index % 2 === 0;
-    const flagHeight = 34;
-    const aboveY = marker.y - flagHeight - labelHeight - 8;
-    const belowY = marker.y + 10;
+    const scenic = marker.kind === "scenic";
+    const flagHeight = scenic ? 48 : 36;
+    const aboveY = marker.y - flagHeight - labelHeight - 10;
+    const belowY = marker.y + 12;
     let labelX = marker.x - labelWidth / 2;
     let labelY = preferAbove ? aboveY : belowY;
 
     if (marker.showLabels) {
-      const side = preferAbove ? -1 : 1;
-      const candidates = [
-        { x: marker.x - labelWidth / 2, y: preferAbove ? aboveY : belowY },
-        { x: marker.x - labelWidth / 2, y: preferAbove ? belowY : aboveY },
-        { x: marker.x + 16, y: marker.y - labelHeight / 2 + side * 18 },
-        { x: marker.x - labelWidth - 16, y: marker.y - labelHeight / 2 + side * 18 },
-        { x: marker.x - labelWidth / 2, y: preferAbove ? aboveY - 28 : belowY + 28 },
-        { x: marker.x + 18, y: preferAbove ? aboveY - 8 : belowY + 8 },
-        { x: marker.x - labelWidth - 18, y: preferAbove ? aboveY - 8 : belowY + 8 },
-        { x: marker.x - labelWidth / 2, y: preferAbove ? aboveY - 52 : belowY + 52 },
-        { x: marker.x + 22, y: preferAbove ? belowY : aboveY },
-        { x: marker.x - labelWidth - 22, y: preferAbove ? belowY : aboveY },
+      const candidates: { x: number; y: number }[] = [];
+      const horizontal = [0, -28, 28, -52, 52, -78, 78];
+      const vertical = [
+        aboveY,
+        belowY,
+        aboveY - 26,
+        belowY + 26,
+        aboveY - 52,
+        belowY + 52,
+        marker.y - flagHeight - labelHeight - 36,
+        marker.y + 40,
       ];
+      for (const y of vertical) {
+        for (const dx of horizontal) {
+          candidates.push({ x: marker.x - labelWidth / 2 + dx, y });
+        }
+      }
+      candidates.push(
+        { x: marker.x + 18, y: marker.y - flagHeight - labelHeight - 6 },
+        { x: marker.x - labelWidth - 18, y: marker.y - flagHeight - labelHeight - 6 },
+        { x: marker.x + 18, y: marker.y + 14 },
+        { x: marker.x - labelWidth - 18, y: marker.y + 14 },
+        { x: marker.x + 20, y: marker.y - flagHeight / 2 - labelHeight / 2 },
+        { x: marker.x - labelWidth - 20, y: marker.y - flagHeight / 2 - labelHeight / 2 },
+      );
 
       const scoreCandidate = (x: number, y: number) => {
         const rect = { x, y, w: labelWidth, h: labelHeight };
-        const anchor = nearestOnRect(marker.x, marker.y, rect);
-        let score = 0;
-        if (preferAbove && y + labelHeight > marker.y - 4) score += 80;
-        if (!preferAbove && y < marker.y + 4) score += 80;
+        const anchor = nearestOnRect(marker.x, marker.y - flagHeight, rect);
+        let score = Math.hypot(x + labelWidth / 2 - marker.x, y + labelHeight / 2 - marker.y) * 0.15;
+        if (preferAbove && y + labelHeight > marker.y - flagHeight + 2) score += 40;
+        if (!preferAbove && y < marker.y + 4) score += 24;
+        if (rectsOverlap(rect, flagRect(marker), 4)) score += 1200;
+        for (const other of visibleMarkers) {
+          if (rectsOverlap(rect, flagRect(other), 3)) score += 900;
+        }
         for (const other of placed) {
           if (!other.showLabels) continue;
           const otherRect = {
@@ -199,7 +245,8 @@ function layoutLabels(
             w: labelWidth,
             h: labelHeight,
           };
-          score += overlapArea(rect, otherRect) * 4;
+          score += overlapArea(rect, otherRect) * 8;
+          if (rectsOverlap(rect, otherRect, 4)) score += 500;
           if (
             segmentsIntersect(
               marker.x,
@@ -212,31 +259,27 @@ function layoutLabels(
               other.leaderY,
             )
           ) {
-            score += 220;
+            score += 180;
           }
           if (lineHitsRect(marker.x, marker.y, anchor.x, anchor.y, otherRect)) {
-            score += 260;
+            score += 220;
           }
           if (
             lineHitsRect(other.pinX, other.pinY, other.leaderX, other.leaderY, rect)
           ) {
-            score += 260;
+            score += 220;
           }
         }
-        for (const other of visibleMarkers) {
-          if (other.id === marker.id) continue;
-          const pinRect = { x: other.x - 10, y: other.y - 10, w: 20, h: 20 };
-          if (rectsOverlap(rect, pinRect, 2)) score += 400;
-        }
+        if (rectHitsRoute(rect, route)) score += 280;
         if (leaderCrossesRoute(marker.x, marker.y, anchor.x, anchor.y, route)) {
-          score += 180;
+          score += 70;
         }
         const overflow =
           Math.max(0, 8 - x) +
           Math.max(0, x + labelWidth - (stageWidth - 8)) +
           Math.max(0, 8 - y) +
           Math.max(0, y + labelHeight - (stageHeight - 8));
-        score += overflow * 12;
+        score += overflow * 16;
         return score;
       };
 
@@ -250,7 +293,6 @@ function layoutLabels(
         const y = clamp(candidate.y, 8, stageHeight - labelHeight - 8);
         const score = scoreCandidate(x, y);
         if (score < best.score) best = { x, y, score };
-        if (score === 0) break;
       }
       labelX = best.x;
       labelY = best.y;
@@ -260,7 +302,7 @@ function layoutLabels(
     }
 
     const rect = { x: labelX, y: labelY, w: labelWidth, h: labelHeight };
-    const anchor = nearestOnRect(marker.x, marker.y, rect);
+    const anchor = nearestOnRect(marker.x, marker.y - (scenic ? 48 : 36), rect);
     placed.push({
       id: marker.id,
       pinX: marker.x,
@@ -273,6 +315,51 @@ function layoutLabels(
       showLabels: marker.showLabels,
     });
   });
+
+  const markerById = new Map(visibleMarkers.map((marker) => [marker.id, marker]));
+  for (let pass = 0; pass < 3; pass += 1) {
+    for (const entry of placed) {
+      if (!entry.showLabels) continue;
+      const marker = markerById.get(entry.id);
+      if (!marker) continue;
+      const collides = () => {
+        const rect = { x: entry.labelX, y: entry.labelY, w: labelWidth, h: labelHeight };
+        if (visibleMarkers.some((other) => rectsOverlap(rect, flagRect(other), 2))) return true;
+        return placed.some((other) => {
+          if (other.id === entry.id || !other.showLabels) return false;
+          return rectsOverlap(rect, { x: other.labelX, y: other.labelY, w: labelWidth, h: labelHeight }, 3);
+        });
+      };
+      if (!collides()) continue;
+      let best = { x: entry.labelX, y: entry.labelY, score: Number.POSITIVE_INFINITY };
+      for (let dy = -72; dy <= 72; dy += 12) {
+        for (let dx = -84; dx <= 84; dx += 12) {
+          const x = clamp(entry.labelX + dx, 8, stageWidth - labelWidth - 8);
+          const y = clamp(entry.labelY + dy, 8, stageHeight - labelHeight - 8);
+          const rect = { x, y, w: labelWidth, h: labelHeight };
+          let score = Math.hypot(dx, dy);
+          if (visibleMarkers.some((other) => rectsOverlap(rect, flagRect(other), 2))) score += 1000;
+          for (const other of placed) {
+            if (other.id === entry.id || !other.showLabels) continue;
+            score += overlapArea(rect, { x: other.labelX, y: other.labelY, w: labelWidth, h: labelHeight }) * 6;
+          }
+          if (rectHitsRoute(rect, route)) score += 40;
+          if (score < best.score) best = { x, y, score };
+        }
+      }
+      entry.labelX = best.x;
+      entry.labelY = best.y;
+      const scenic = marker.kind === "scenic";
+      const anchor = nearestOnRect(marker.x, marker.y - (scenic ? 48 : 36), {
+        x: entry.labelX,
+        y: entry.labelY,
+        w: labelWidth,
+        h: labelHeight,
+      });
+      entry.leaderX = anchor.x;
+      entry.leaderY = anchor.y;
+    }
+  }
 
   return new Map(placed.map((entry) => [entry.id, entry]));
 }

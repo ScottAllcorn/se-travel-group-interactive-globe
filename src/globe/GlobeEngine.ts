@@ -102,12 +102,47 @@ function densifyOnSphere(
   return points;
 }
 
+function splitDashSegments(
+  points: THREE.Vector3[],
+  dashLength: number,
+  gapLength: number,
+): THREE.Vector3[][] {
+  if (points.length < 2 || dashLength <= 0) return [];
+  const dashes: THREE.Vector3[][] = [];
+  let drawing = true;
+  let remaining = dashLength;
+  let current: THREE.Vector3[] = [points[0].clone()];
+
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const start = points[i];
+    const end = points[i + 1];
+    const segmentLength = start.distanceTo(end);
+    if (segmentLength <= 1e-8) continue;
+    let traveled = 0;
+    while (traveled < segmentLength - 1e-9) {
+      const step = Math.min(remaining, segmentLength - traveled);
+      const next = start.clone().lerp(end, (traveled + step) / segmentLength);
+      if (drawing) current.push(next.clone());
+      traveled += step;
+      remaining -= step;
+      if (remaining > 1e-9) continue;
+      if (drawing && current.length >= 2) dashes.push(current);
+      drawing = !drawing;
+      remaining = drawing ? dashLength : gapLength;
+      current = drawing ? [next.clone()] : [];
+    }
+  }
+
+  if (drawing && current.length >= 2) dashes.push(current);
+  return dashes;
+}
+
 const VIEW_DIRECTION = new THREE.Vector3(1.18, 0.52, 4.92).normalize();
-const MIN_DISTANCE = 1.045;
+const MIN_DISTANCE = 1.018;
 const MAX_DISTANCE = 7.4;
 const FRAME_MARGIN = 1.34;
 const ROUTE_RADIUS = 1.0025;
-const SCENIC_RADIUS = 1.0028;
+const SCENIC_RADIUS = 1.0026;
 const MARKER_RADIUS = GLOBE_RADIUS;
 const ROUTE_CORE_WIDTH = 2.6;
 const ROUTE_GLOW_WIDTH = 3.4;
@@ -118,7 +153,7 @@ const SCENIC_GAP_PX = 7;
 const DETAIL_DISTANCE = 2.05;
 const OUTLINE_RADIUS = 1.0032;
 const RIVER_RADIUS = 1.002;
-const OUTLINE_WIDTH = 1.25;
+const OUTLINE_WIDTH = 1.45;
 const RIVER_WIDTH = 1.45;
 
 export type LonLat = [number, number];
@@ -172,6 +207,9 @@ export class GlobeEngine {
   private readonly dashedMaterials: LineMaterial[] = [];
   private readonly outlineMaterials: LineMaterial[] = [];
   private dashClock = 0;
+  private scenicPieces: LonLat[][] = [];
+  private scenicDashLength = 0;
+  private readonly scenicLines: Line2[] = [];
   private lowDetailLines: LineSegments2 | null = null;
   private detailLayer: THREE.Group | null = null;
   private detailReady = false;
@@ -199,13 +237,13 @@ export class GlobeEngine {
       powerPreference: "high-performance",
     });
     this.renderer.setClearColor(0x080808, 1);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 3));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x080808);
 
-    this.camera = new THREE.PerspectiveCamera(36, 1, 0.01, 40);
+    this.camera = new THREE.PerspectiveCamera(36, 1, 0.004, 40);
 
     this.controls = new OrbitControls(this.camera, this.canvas);
     this.controls.enableDamping = true;
@@ -337,6 +375,9 @@ export class GlobeEngine {
     }
     this.lineMaterials.length = 0;
     this.dashedMaterials.length = 0;
+    this.scenicLines.length = 0;
+    this.scenicPieces = [];
+    this.scenicDashLength = 0;
   }
 
   private addRouteStroke(
@@ -356,12 +397,71 @@ export class GlobeEngine {
   }
 
   private addScenicStroke(coordinates: LonLat[]): void {
-    this.overlays.add(
-      this.buildFatLine(coordinates, 0xfff4d2, SCENIC_RADIUS, true, SCENIC_GLOW_WIDTH, 0.38, 7),
-    );
-    this.overlays.add(
-      this.buildFatLine(coordinates, 0xffffff, SCENIC_RADIUS, true, SCENIC_CORE_WIDTH, 1, 8),
-    );
+    this.scenicPieces.push(coordinates);
+    this.rebuildScenicDashes(true);
+  }
+
+  private scenicDashMetrics(): { dash: number; gap: number } {
+    const height = this.canvas.clientHeight || 1;
+    const distance = this.camera.position.length();
+    const surfaceDistance = Math.max(0.03, distance - GLOBE_RADIUS);
+    const fov = THREE.MathUtils.degToRad(this.camera.fov);
+    const worldPerPixel = (2 * surfaceDistance * Math.tan(fov / 2)) / height;
+    return {
+      dash: SCENIC_DASH_PX * worldPerPixel,
+      gap: SCENIC_GAP_PX * worldPerPixel,
+    };
+  }
+
+  private rebuildScenicDashes(force = false): void {
+    if (this.scenicPieces.length === 0) return;
+    const { dash, gap } = this.scenicDashMetrics();
+    if (!force && this.scenicDashLength > 0 && Math.abs(dash - this.scenicDashLength) / this.scenicDashLength < 0.08) {
+      return;
+    }
+    this.scenicDashLength = dash;
+    for (const line of this.scenicLines) {
+      this.overlays.remove(line);
+      line.geometry.dispose();
+      const material = line.material;
+      if (Array.isArray(material)) material.forEach((entry) => entry.dispose());
+      else material.dispose();
+      const index = this.lineMaterials.indexOf(material as LineMaterial);
+      if (index >= 0) this.lineMaterials.splice(index, 1);
+    }
+    this.scenicLines.length = 0;
+
+    for (const piece of this.scenicPieces) {
+      const points = densifyOnSphere(piece, SCENIC_RADIUS);
+      for (const dashPoints of splitDashSegments(points, dash, gap)) {
+        const glow = this.buildFatLineFromPoints(
+          dashPoints,
+          0xfff4d2,
+          SCENIC_GLOW_WIDTH,
+          0.34,
+          7,
+        );
+        const core = this.buildFatLineFromPoints(
+          dashPoints,
+          0xffffff,
+          SCENIC_CORE_WIDTH,
+          1,
+          8,
+        );
+        this.scenicLines.push(glow, core);
+        this.overlays.add(glow);
+        this.overlays.add(core);
+      }
+    }
+    const width = this.canvas.clientWidth || 1;
+    const height = this.canvas.clientHeight || 1;
+    const pixelRatio = this.renderer.getPixelRatio();
+    for (const line of this.scenicLines) {
+      const material = line.material as LineMaterial;
+      material.resolution.set(width * pixelRatio, height * pixelRatio);
+      const base = material.userData.baseWidth as number | undefined;
+      if (base) material.linewidth = base * pixelRatio;
+    }
   }
 
   private buildFatLine(
@@ -373,7 +473,24 @@ export class GlobeEngine {
     opacity: number,
     renderOrder: number,
   ): Line2 {
-    const points = densifyOnSphere(coordinates, radius);
+    return this.buildFatLineFromPoints(
+      densifyOnSphere(coordinates, radius),
+      color,
+      linewidth,
+      opacity,
+      renderOrder,
+      dashed,
+    );
+  }
+
+  private buildFatLineFromPoints(
+    points: THREE.Vector3[],
+    color: number,
+    linewidth: number,
+    opacity: number,
+    renderOrder: number,
+    dashed = false,
+  ): Line2 {
     const geometry = new LineGeometry();
     geometry.setFromPoints(points);
     const material = new LineMaterial({
@@ -386,9 +503,11 @@ export class GlobeEngine {
       dashScale: 1,
       dashSize: 0.0012,
       gapSize: 0.0009,
+      alphaToCoverage: true,
     });
     material.resolution.set(this.canvas.clientWidth || 1, this.canvas.clientHeight || 1);
     material.userData.baseWidth = linewidth;
+    this.prepareLineMaterial(material, dashed);
     this.lineMaterials.push(material);
     if (dashed) this.dashedMaterials.push(material);
     const line = new Line2(geometry, material);
@@ -486,7 +605,7 @@ export class GlobeEngine {
       };
     });
     const route: ScreenPoint[] = [];
-    const step = Math.max(1, Math.floor(this.tripRoute.length / 80));
+    const step = Math.max(1, Math.floor(this.tripRoute.length / 160));
     for (let i = 0; i < this.tripRoute.length; i += step) {
       const [lon, lat] = this.tripRoute[i];
       lonLatToVector3(lon, lat, ROUTE_RADIUS, this.world);
@@ -530,6 +649,7 @@ export class GlobeEngine {
       material.dashSize = dashSize;
       material.gapSize = gapSize;
     }
+    this.rebuildScenicDashes();
   }
 
   dispose(): void {
@@ -599,6 +719,23 @@ export class GlobeEngine {
     this.scene.add(countries);
   }
 
+  private prepareLineMaterial(material: LineMaterial, dashed: boolean): void {
+    material.alphaToCoverage = true;
+    if (!dashed) return;
+    material.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "if ( mod( vLineDistance + dashOffset, dashSize + gapSize ) > dashSize ) discard; // todo - FIX",
+        `float dashCycle = dashSize + gapSize;
+				float dashPos = mod( vLineDistance + dashOffset, dashCycle );
+				float dashAA = max( fwidth( vLineDistance ), 1e-5 );
+				float dashMask = smoothstep( 0.0, dashAA, dashPos ) * ( 1.0 - smoothstep( dashSize - dashAA, dashSize + dashAA, dashPos ) );
+				if ( dashMask < 0.02 ) discard;
+				alpha *= dashMask;`,
+      );
+    };
+    material.customProgramCacheKey = () => "scenic-dash-aa";
+  }
+
   private buildFatSegments(
     positions: number[],
     color: number,
@@ -614,9 +751,11 @@ export class GlobeEngine {
       transparent: true,
       opacity,
       depthWrite: false,
+      alphaToCoverage: true,
     });
     material.resolution.set(this.canvas.clientWidth || 1, this.canvas.clientHeight || 1);
     material.userData.baseWidth = linewidth;
+    this.prepareLineMaterial(material, false);
     this.outlineMaterials.push(material);
     const lines = new LineSegments2(geometry, material);
     lines.renderOrder = renderOrder;
