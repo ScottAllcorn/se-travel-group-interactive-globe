@@ -11,5 +11,5 @@ not_found_handling = "none"
 [[d1_databases]]
 binding = "DB"
 database_name = "se-travel-group-globe"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "ebd78950-b2fb-475f-986f-54e460eabc85"
 migrations_dir = "migrations"

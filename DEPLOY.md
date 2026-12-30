@@ -1,14 +1,12 @@
 # Deploy to Cloudflare
 
-Do not deploy until `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are present. Never print secret values.
+Live URL: https://interactive-globe.setravelgroup.workers.dev
 
-## One-time setup
+Worker name: `interactive-globe`
 
-```bash
-npx wrangler d1 create se-travel-group-globe
-```
+D1 database: `se-travel-group-globe` (`ebd78950-b2fb-475f-986f-54e460eabc85`)
 
-Copy the returned `database_id` into `wrangler.toml`, replacing the placeholder `00000000-0000-0000-0000-000000000000`.
+Deploys need `CLOUDFLARE_API_TOKEN` plus `CLOUDFLARE_ACCOUNT_ID=8a7fef0132e3c21079eb12185fe0b531`. Never print secret values.
 
 ## Apply schema and publish
 
