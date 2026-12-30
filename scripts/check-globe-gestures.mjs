@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
+import { flyToTrip } from "./fly-to-trip.mjs";
 
 const baseUrl = process.env.GLOBE_BASE_URL || "http://127.0.0.1:8787";
 
@@ -37,6 +38,7 @@ async function login(page) {
   await page.click("button[type=submit]");
   await page.waitForSelector('[data-app-ready="true"]', { timeout: 30000 });
   await page.waitForFunction(() => Boolean(document.querySelector("canvas")?.globeSurface));
+  await flyToTrip(page);
   await page.waitForTimeout(400);
 }
 

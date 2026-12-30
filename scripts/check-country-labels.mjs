@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
+import { flyToTrip } from "./fly-to-trip.mjs";
 
 const baseUrl = process.env.GLOBE_BASE_URL || "http://127.0.0.1:8787";
 const atlas = JSON.parse(readFileSync(new URL("../data/countries-10m.json", import.meta.url), "utf8"));
@@ -103,6 +104,7 @@ for (const viewport of viewports) {
   await page.fill("#password", password);
   await page.click("button[type=submit]");
   await page.waitForSelector('[data-app-ready="true"]', { timeout: 30000 });
+  await flyToTrip(page);
   await page.waitForFunction(
     () => document.querySelectorAll(".country-label").length >= 4,
     null,
@@ -239,6 +241,25 @@ for (const viewport of viewports) {
     }
   }
 
+  for (let i = 0; i < snapshot.stopLabels.length; i += 1) {
+    for (let j = i + 1; j < snapshot.stopLabels.length; j += 1) {
+      const a = snapshot.stopLabels[i].rect;
+      const b = snapshot.stopLabels[j].rect;
+      const overlap = !(
+        a.x + a.w <= b.x ||
+        b.x + b.w <= a.x ||
+        a.y + a.h <= b.y ||
+        b.y + b.h <= a.y
+      );
+      if (overlap) {
+        console.error(
+          `${viewport.name}: stop labels ${snapshot.stopLabels[i].name} and ${snapshot.stopLabels[j].name} overlap`,
+        );
+        failed = true;
+      }
+    }
+  }
+
   for (const label of snapshot.stopLabels) {
     const edgeOk =
       label.rect.x >= viewport.stopEdge - 0.5 &&
@@ -278,6 +299,7 @@ async function checkCloseChrome(viewport) {
   await page.click("button[type=submit]");
   await page.waitForSelector('[data-app-ready="true"]', { timeout: 30000 });
   await page.waitForFunction(() => Boolean(document.querySelector("canvas")?.globeSurface));
+  await flyToTrip(page);
   for (let step = 0; step < 36; step += 1) {
     const state = await page.evaluate(() => {
       const canvas = document.querySelector("canvas");

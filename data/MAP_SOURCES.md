@@ -2,11 +2,25 @@
 
 The globe draws vector outlines for coastlines, borders, rivers, and the cruise route. Close zoom fades in Esri World Imagery underneath those vectors. The browser requests tiles from the Worker proxy; the Esri key stays on the server.
 
-## Low detail, zoomed out
+## World detail, zoomed out
+
+- Dataset: Natural Earth 1:110m Admin 0 Countries
+- Dataset: Natural Earth 1:110m Rivers + Lake Centerlines
+- Source GeoJSON:
+  - https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_110m_admin_0_countries.geojson
+  - https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_110m_rivers_lake_centerlines.geojson
+- Files in this repo: `data/countries-110m.geojson`, `data/rivers-110m.json`
+- Use: world coastlines, borders, and rivers on the starting world view
+
+## Mid detail
 
 - Dataset: Natural Earth 1:50m Admin 0 Countries
-- File in this repo: `data/countries-50m.geojson`
-- Use: world country outlines while the camera is zoomed out
+- Dataset: Natural Earth 1:50m Rivers + Lake Centerlines, scalerank 4 and below
+- Source GeoJSON:
+  - https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_50m_admin_0_countries.geojson
+  - https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_50m_rivers_lake_centerlines.geojson
+- Files in this repo: `data/countries-50m.geojson`, `data/rivers-50m.json`
+- Use: coastlines, borders, and rivers after the camera leaves the world view and before the close regional tile. River segments within about 0.22 degrees of the stored cruise route are omitted so the OpenStreetMap centerline stays the drawn Danube.
 
 ## High detail, zoomed in
 
@@ -56,4 +70,4 @@ Suggested citation: Made with Natural Earth. Free vector and raster map data @ n
 
 ## Rendering
 
-Outlines, the Danube, and the cruise route are drawn as screen-space lines with a constant pixel width. When the camera is close, the globe switches from the 50m world outlines to the 10m regional tile. On that close view, the cruise stretch is drawn by the route itself. Natural Earth river segments within about 0.28 degrees of that stretch or of the OpenStreetMap extensions past Budapest and Regensburg are omitted at every zoom, including rivers that only run beside an extension. Natural Earth boundary segments within about 0.16 degrees of the same OpenStreetMap centerline are omitted as well, because those borders follow the Danube and otherwise read as a second pale line beside the route. The Natural Earth river resumes beyond those extensions. The `imagery-layer` group fades in Esri World Imagery as the view span drops through about 300 km and reaches full opacity at about 150 km, while the vector outlines, river, route, flags, and labels stay on top. Esri and OpenStreetMap credits stay visible whenever the imagery shows.
+Outlines, the Danube, and the cruise route are drawn as screen-space lines with a constant pixel width. Coastlines, borders, and rivers stay about 0.9 CSS px. The globe starts on 110m world outlines and rivers, swaps to 50m coastlines, borders, and rivers as the camera comes closer, and swaps to the 10m regional tile on the cruise view. The cruise stretch itself is the OpenStreetMap centerline. On that close view, the cruise stretch is drawn by the route itself. Natural Earth river segments within about 0.28 degrees of that stretch or of the OpenStreetMap extensions past Budapest and Regensburg are omitted at every zoom, including rivers that only run beside an extension. Natural Earth boundary segments within about 0.16 degrees of the same OpenStreetMap centerline are omitted as well, because those borders follow the Danube and otherwise read as a second pale line beside the route. The Natural Earth river resumes beyond those extensions. The `imagery-layer` group fades in Esri World Imagery as the view span drops through about 300 km and reaches full opacity at about 150 km, while the vector outlines, river, route, flags, and labels stay on top. Esri and OpenStreetMap credits stay visible whenever the imagery shows.

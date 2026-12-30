@@ -17,7 +17,9 @@
     "test:firefox": "node scripts/check-firefox-smoke.mjs",
     "test:flags": "node scripts/check-flag-hits.mjs",
     "test:route-buckets": "node --experimental-strip-types scripts/check-route-buckets.ts",
-    "test:cold-loads": "node scripts/check-cold-loads.mjs"
+    "test:cold-loads": "node scripts/check-cold-loads.mjs",
+    "test:world-flyin": "node scripts/check-world-flyin.mjs",
+    "test:line-width": "node scripts/check-line-width.mjs"
   },
   "dependencies": {
     "@fontsource/josefin-sans": "^5.2.8",

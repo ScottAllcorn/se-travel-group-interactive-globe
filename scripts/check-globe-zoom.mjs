@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
+import { flyToTrip } from "./fly-to-trip.mjs";
 
 const baseUrl = process.env.GLOBE_BASE_URL || "http://127.0.0.1:8787";
 
@@ -30,6 +31,7 @@ async function login(page) {
   await page.click("button[type=submit]");
   await page.waitForSelector('[data-app-ready="true"]', { timeout: 30000 });
   await page.waitForFunction(() => Boolean(document.querySelector("canvas")?.globeSurface));
+  await flyToTrip(page);
   await page.waitForTimeout(400);
 }
 
@@ -97,7 +99,12 @@ async function wheelAt(page, point, deltaY, options = {}) {
 
 async function resetView(page) {
   await page.getByRole("button", { name: "Reset View" }).click();
-  await page.waitForTimeout(300);
+  await page.waitForFunction(
+    () => document.querySelector("[data-view-mode]")?.getAttribute("data-view-mode") === "world",
+    null,
+    { timeout: 4000 },
+  );
+  await flyToTrip(page);
 }
 
 async function dispatchTouch(client, type, points) {

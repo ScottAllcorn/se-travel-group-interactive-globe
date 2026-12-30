@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
 import { chromium } from "playwright";
+import { flyToTrip } from "./fly-to-trip.mjs";
 
 const baseUrl = process.env.GLOBE_BASE_URL || "http://127.0.0.1:8787";
 const TILE = "/api/tiles/imagery/4/5/8";
@@ -209,6 +210,13 @@ await page.click("button[type=submit]");
 await page.waitForSelector('[data-app-ready="true"]', { timeout: 30000 });
 await page.waitForFunction(() => Boolean(document.querySelector("canvas")?.globeSurface));
 await page.waitForTimeout(400);
+if (await page.locator(".satellite-hint").isVisible().catch(() => false)) {
+  fail("world view should not show the satellite hint beside the vacation button");
+}
+if (!(await page.getByRole("button", { name: "Take Me On Vacation" }).isVisible().catch(() => false))) {
+  fail("world view should show Take Me On Vacation");
+}
+await flyToTrip(page);
 
 const toggle = await page.getByRole("button", { name: "Satellite Preview" }).count();
 if (toggle !== 0) fail("Satellite Preview toggle should be gone");
@@ -229,7 +237,7 @@ else {
   console.log(`flag wheel distance ${beforeFlagZoom.toFixed(3)} -> ${afterFlagZoom.toFixed(3)}`);
   if (!(afterFlagZoom < beforeFlagZoom - 0.001)) fail("wheel over the Budapest flag did not zoom the globe");
   await page.getByRole("button", { name: "Reset View" }).click();
-  await page.waitForTimeout(300);
+  await flyToTrip(page);
 }
 
 const budapest = { lon: 19.042168, lat: 47.505601 };

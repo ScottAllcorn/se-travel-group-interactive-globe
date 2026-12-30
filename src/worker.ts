@@ -279,7 +279,10 @@ export default {
     }
 
     if (
-      (pathname === "/geo/countries-50m.geojson" ||
+      (pathname === "/geo/countries-110m.geojson" ||
+        pathname === "/geo/rivers-110m.json" ||
+        pathname === "/geo/countries-50m.geojson" ||
+        pathname === "/geo/rivers-50m.json" ||
         pathname === "/geo/countries-10m.json" ||
         pathname === "/geo/danube-region-10m.json") &&
       request.method === "GET"

@@ -20,6 +20,8 @@ type GlobeCanvasProps = {
     countries: ProjectedCountry[],
   ) => void;
   onImagery?: (visible: boolean) => void;
+  onView?: (mode: "world" | "flying" | "trip" | "manual") => void;
+  flyToken?: number;
 };
 
 export function GlobeCanvas({
@@ -31,6 +33,8 @@ export function GlobeCanvas({
   onError,
   onMarkers,
   onImagery,
+  onView,
+  flyToken = 0,
 }: GlobeCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<GlobeEngine | null>(null);
@@ -45,7 +49,7 @@ export function GlobeCanvas({
 
     let engine: GlobeEngine;
     try {
-      engine = new GlobeEngine(canvas, { onReady, onError, onMarkers, onImagery });
+      engine = new GlobeEngine(canvas, { onReady, onError, onMarkers, onImagery, onView });
     } catch (error) {
       onError(error instanceof Error ? error.message : "WebGL failed to start.");
       return;
@@ -58,6 +62,8 @@ export function GlobeCanvas({
         project: (lon: number, lat: number, radius?: number) => { x: number; y: number } | null;
         distance: () => number;
         inertia: () => boolean;
+        flyToTrip: () => void;
+        viewMode: () => string;
       };
     };
     surface.globeSurface = {
@@ -65,6 +71,8 @@ export function GlobeCanvas({
       project: (lon, lat, radius) => engine.projectSurface(lon, lat, radius),
       distance: () => engine.cameraDistance(),
       inertia: () => engine.inertiaActive(),
+      flyToTrip: () => engine.flyToTrip(),
+      viewMode: () => engine.viewModeName(),
     };
     void engine.start().then(() => {
       engine.setTripOverlay(tripRef.current);
@@ -76,7 +84,7 @@ export function GlobeCanvas({
       engineRef.current = null;
       delete surface.globeSurface;
     };
-  }, [onReady, onError, onMarkers, onImagery]);
+  }, [onReady, onError, onMarkers, onImagery, onView]);
 
   useEffect(() => {
     engineRef.current?.setAutoRotate(autoRotate);
@@ -86,6 +94,11 @@ export function GlobeCanvas({
     if (resetToken === 0) return;
     engineRef.current?.resetView();
   }, [resetToken]);
+
+  useEffect(() => {
+    if (flyToken === 0) return;
+    engineRef.current?.flyToTrip();
+  }, [flyToken]);
 
   useEffect(() => {
     engineRef.current?.setTripOverlay(trip);

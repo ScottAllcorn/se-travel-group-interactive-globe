@@ -14,6 +14,7 @@ import {
   segmentPositionsFromGeometry,
   type CountryCollection,
   type DetailTile,
+  type RiverCollection,
 } from "./geo";
 import { geoUrl } from "./geoVersions";
 import { SatelliteLayer, viewSpanKm } from "./satellite";
@@ -317,8 +318,8 @@ const FRAME_MARGIN = 1.34;
 const ROUTE_RADIUS = 1.0025;
 const SCENIC_RADIUS = 1.0026;
 const MARKER_RADIUS = GLOBE_RADIUS;
-const ROUTE_CORE_WIDTH = 2.6;
-const ROUTE_GLOW_WIDTH = 3.4;
+const ROUTE_CORE_WIDTH = 2.25;
+const ROUTE_GLOW_WIDTH = 4.1;
 const SCENIC_CORE_WIDTH = 1.6;
 const SCENIC_GLOW_WIDTH = 2;
 const SCENIC_COVER_WIDTH = 5.6;
@@ -326,12 +327,19 @@ const SCENIC_COVER_WIDTH = 5.6;
 const SCENIC_DASH_PX = 6;
 const SCENIC_GAP_PX = 6;
 const DETAIL_DISTANCE = 2.05;
+const MID_DISTANCE = 2.55;
 const OUTLINE_RADIUS = 1.0032;
 // Match the cruise route radius so the close-zoom river stays on the same
 // channel instead of projecting beside it.
 const RIVER_RADIUS = 1.0025;
-const OUTLINE_WIDTH = 1.45;
-const RIVER_WIDTH = 1.45;
+const OUTLINE_WIDTH = 0.9;
+const RIVER_WIDTH = 0.85;
+const OUTLINE_COLOR = 0xe4c9a4;
+const RIVER_COLOR = 0xc9d7e2;
+const OUTLINE_OPACITY = 0.46;
+const RIVER_OPACITY = 0.4;
+const FLY_MS = 3000;
+const FLY_ROTATE_SHARE = 0.62;
 
 export type LonLat = [number, number];
 
@@ -394,7 +402,10 @@ export type GlobeEngineHandlers = {
     countries: ProjectedCountry[],
   ) => void;
   onImagery?: (visible: boolean) => void;
+  onView?: (mode: "world" | "flying" | "trip" | "manual") => void;
 };
+
+export type ViewMode = "world" | "flying" | "trip" | "manual";
 
 export class GlobeEngine {
   readonly overlays = new THREE.Group();
@@ -422,6 +433,14 @@ export class GlobeEngine {
   }[] = [];
   private framedDirection: THREE.Vector3 | null = null;
   private framedDistance = 0;
+  private viewMode: ViewMode = "world";
+  private fly: {
+    startDir: THREE.Vector3;
+    endDir: THREE.Vector3;
+    startDistance: number;
+    endDistance: number;
+    startedAt: number;
+  } | null = null;
   private readonly lineMaterials: LineMaterial[] = [];
   private readonly dashedMaterials: LineMaterial[] = [];
   private readonly outlineMaterials: LineMaterial[] = [];
@@ -429,7 +448,10 @@ export class GlobeEngine {
   private scenicPieces: LonLat[][] = [];
   private scenicViewKey = "";
   private readonly scenicLines: Line2[] = [];
-  private lowDetailLines: LineSegments2 | null = null;
+  private worldLines: THREE.Group | null = null;
+  private lowDetailLines: THREE.Group | null = null;
+  private midRiverSource: LonLat[][] = [];
+  private midLoading: Promise<void> | null = null;
   private detailLayer: THREE.Group | null = null;
   private detailReady = false;
   private detailLoading: Promise<void> | null = null;
@@ -457,6 +479,7 @@ export class GlobeEngine {
       antialias: true,
       alpha: false,
       powerPreference: "high-performance",
+      preserveDrawingBuffer: true,
     });
     this.renderer.setClearColor(0x080808, 1);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -487,6 +510,7 @@ export class GlobeEngine {
       maxDistance: () => this.controls.maxDistance,
       onCameraChange: () => {
         this.controls.update();
+        this.noteManualCamera();
       },
     });
 
@@ -501,7 +525,7 @@ export class GlobeEngine {
 
     this.buildGlobeBody();
     this.resize();
-    this.resetView();
+    this.frameWorld();
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(this.canvas.parentElement ?? this.canvas);
@@ -516,14 +540,25 @@ export class GlobeEngine {
     this.handlers.onReady?.();
     this.animate();
     try {
-      const response = await fetch(geoUrl("/geo/countries-50m.geojson"));
-      if (!response.ok) {
-        throw new Error(`Country outlines failed to load (${response.status}).`);
+      const [countriesResponse, riversResponse] = await Promise.all([
+        fetch(geoUrl("/geo/countries-110m.geojson")),
+        fetch(geoUrl("/geo/rivers-110m.json")),
+      ]);
+      if (!countriesResponse.ok) {
+        throw new Error(`Country outlines failed to load (${countriesResponse.status}).`);
       }
-      const collection = (await response.json()) as CountryCollection;
+      const collection = (await countriesResponse.json()) as CountryCollection;
+      const rivers = riversResponse.ok
+        ? ((await riversResponse.json()) as RiverCollection)
+        : { lines: [] };
       if (this.disposed) return;
       requestAnimationFrame(() => {
-        if (!this.disposed) this.addCountryOutlines(collection);
+        if (this.disposed) return;
+        this.addWorldOutlines(collection, rivers);
+        // Build the closer outline buffers while the world view is idle so the
+        // fly-in does not hitch when the camera crosses the detail thresholds.
+        void this.ensureMidLayer();
+        void this.ensureDetailLayer();
       });
     } catch (error) {
       const message =
@@ -566,18 +601,33 @@ export class GlobeEngine {
   }
 
   resetView(): void {
+    this.fly = null;
     this.gestures.stopInertia();
-    this.camera.up.set(0, 1, 0);
-    if (this.tripRoute.length >= 2) {
-      this.focusOnRoute(this.tripRoute);
-      return;
-    }
-    const distance = this.frameDistance();
-    this.fittedDistance = distance;
-    this.controls.maxDistance = Math.max(MAX_DISTANCE, distance * 1.18);
-    this.camera.position.copy(VIEW_DIRECTION).multiplyScalar(distance);
-    this.controls.target.set(0, 0, 0);
-    this.controls.update();
+    this.framedDirection = null;
+    this.framedDistance = 0;
+    this.frameWorld();
+    this.setViewMode("world");
+  }
+
+  flyToTrip(): void {
+    if (this.tripRoute.length < 2 || this.fly) return;
+    const frame = this.computeTripFrame(this.tripRoute);
+    if (!frame) return;
+    this.gestures.stopInertia();
+    this.fly = {
+      startDir: this.camera.position.clone().normalize(),
+      endDir: frame.direction,
+      startDistance: this.camera.position.length(),
+      endDistance: frame.distance,
+      startedAt: performance.now(),
+    };
+    this.framedDirection = frame.direction.clone();
+    this.framedDistance = frame.distance;
+    this.setViewMode("flying");
+  }
+
+  viewModeName(): ViewMode {
+    return this.viewMode;
   }
 
   setTripOverlay(trip: TripOverlay | null): void {
@@ -589,6 +639,7 @@ export class GlobeEngine {
     if (!trip) {
       this.framedDirection = null;
       this.framedDistance = 0;
+      this.refreshMidRivers();
       this.emitMarkers();
       return;
     }
@@ -628,9 +679,10 @@ export class GlobeEngine {
       }
     }
 
-    if (trip.route.length >= 2 && (routeChanged || this.framedDistance === 0)) {
-      this.focusOnRoute(trip.route);
+    if (trip.route.length >= 2 && routeChanged && this.viewMode === "trip") {
+      this.flyToTrip();
     }
+    this.refreshMidRivers();
     this.emitMarkers();
   }
 
@@ -813,6 +865,7 @@ export class GlobeEngine {
     const material = new LineMaterial({
       color,
       linewidth,
+      worldUnits: false,
       transparent: true,
       opacity,
       depthWrite: false,
@@ -834,7 +887,7 @@ export class GlobeEngine {
     return line;
   }
 
-  private focusOnRoute(coordinates: LonLat[]): void {
+  private computeTripFrame(coordinates: LonLat[]): { direction: THREE.Vector3; distance: number } | null {
     const points: LonLat[] = coordinates.slice();
     for (const stop of this.tripStops) {
       points.push([stop.lon, stop.lat]);
@@ -843,7 +896,7 @@ export class GlobeEngine {
     for (const [lon, lat] of points) {
       center.add(lonLatToVector3(lon, lat, 1));
     }
-    if (center.lengthSq() === 0) return;
+    if (center.lengthSq() === 0) return null;
     center.normalize();
 
     const previousPosition = this.camera.position.clone();
@@ -883,14 +936,84 @@ export class GlobeEngine {
 
     this.camera.position.copy(previousPosition);
     this.camera.quaternion.copy(previousQuaternion);
-    this.framedDirection = center.clone();
-    this.framedDistance = Math.max(MIN_DISTANCE, best);
+    this.camera.updateMatrixWorld();
+    return { direction: center, distance: Math.max(MIN_DISTANCE, best) };
+  }
+
+  private focusOnRoute(coordinates: LonLat[]): void {
+    const frame = this.computeTripFrame(coordinates);
+    if (!frame) return;
+    this.framedDirection = frame.direction.clone();
+    this.framedDistance = frame.distance;
     this.controls.maxDistance = Math.max(MAX_DISTANCE, this.frameDistance() * 1.18);
     this.camera.up.set(0, 1, 0);
-    this.camera.position.copy(center).multiplyScalar(this.framedDistance);
+    this.camera.position.copy(frame.direction).multiplyScalar(this.framedDistance);
     this.controls.target.set(0, 0, 0);
     this.controls.update();
     this.camera.updateMatrixWorld();
+  }
+
+  private frameWorld(): void {
+    const distance = this.frameDistance();
+    this.fittedDistance = distance;
+    this.controls.maxDistance = Math.max(MAX_DISTANCE, distance * 1.18);
+    this.camera.up.set(0, 1, 0);
+    this.camera.position.copy(VIEW_DIRECTION).multiplyScalar(distance);
+    this.controls.target.set(0, 0, 0);
+    this.controls.update();
+    this.camera.updateMatrixWorld();
+  }
+
+  private setViewMode(mode: ViewMode): void {
+    if (this.viewMode === mode) return;
+    this.viewMode = mode;
+    this.handlers.onView?.(mode);
+  }
+
+  private noteManualCamera(): void {
+    if (this.viewMode !== "world" || this.fly) return;
+    const worldDistance = this.frameDistance();
+    if (this.camera.position.length() < worldDistance * 0.92) {
+      this.setViewMode("manual");
+    }
+  }
+
+  private easeInOut(t: number): number {
+    return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+  }
+
+  private stepFly(now: number): void {
+    if (!this.fly) return;
+    const raw = Math.min(1, (now - this.fly.startedAt) / FLY_MS);
+    const t = this.easeInOut(raw);
+    const direction = new THREE.Vector3();
+    let distance = this.fly.startDistance;
+    if (t <= FLY_ROTATE_SHARE) {
+      const u = this.easeInOut(t / FLY_ROTATE_SHARE);
+      // Great-circle slerp of the camera direction, then the zoom.
+      const axis = new THREE.Vector3().crossVectors(this.fly.startDir, this.fly.endDir);
+      if (axis.lengthSq() > 1e-10) {
+        const angle = this.fly.startDir.angleTo(this.fly.endDir);
+        direction.copy(this.fly.startDir).applyAxisAngle(axis.normalize(), angle * u);
+      } else {
+        direction.copy(this.fly.endDir);
+      }
+    } else {
+      direction.copy(this.fly.endDir);
+      const u = this.easeInOut((t - FLY_ROTATE_SHARE) / (1 - FLY_ROTATE_SHARE));
+      distance = this.fly.startDistance + (this.fly.endDistance - this.fly.startDistance) * u;
+    }
+    this.camera.up.set(0, 1, 0);
+    this.camera.position.copy(direction).multiplyScalar(distance);
+    this.controls.target.set(0, 0, 0);
+    this.controls.update();
+    this.camera.updateMatrixWorld();
+    if (raw >= 1) {
+      this.fly = null;
+      this.focusOnRoute(this.tripRoute);
+      this.rebuildScenicDashes(true);
+      this.setViewMode("trip");
+    }
   }
 
   private projectRoutePoint(lon: number, lat: number, width: number, height: number): ScreenPoint | null {
@@ -1051,6 +1174,7 @@ export class GlobeEngine {
   }
 
   private updateDashSize(): void {
+    if (this.fly) return;
     this.rebuildScenicDashes();
   }
 
@@ -1110,19 +1234,96 @@ export class GlobeEngine {
     this.scene.add(graticule);
   }
 
-  private addCountryOutlines(collection: CountryCollection): void {
+  private addWorldOutlines(collection: CountryCollection, rivers: RiverCollection): void {
+    const layer = new THREE.Group();
+    layer.name = "globe-world";
     const outlineGeometry = buildCountryOutlineGeometry(collection);
     const countries = this.buildFatSegments(
       segmentPositionsFromGeometry(outlineGeometry),
-      0xf4f1ea,
+      OUTLINE_COLOR,
       OUTLINE_WIDTH,
-      0.74,
+      OUTLINE_OPACITY,
+      1,
+    );
+    outlineGeometry.dispose();
+    countries.name = "globe-world-countries";
+    layer.add(countries);
+    if (rivers.lines.length > 0) {
+      const riverLines = this.buildFatSegments(
+        densifyPolylinePositions(rivers.lines, RIVER_RADIUS),
+        RIVER_COLOR,
+        RIVER_WIDTH,
+        RIVER_OPACITY,
+        1,
+      );
+      riverLines.name = "globe-world-rivers";
+      layer.add(riverLines);
+    }
+    this.worldLines = layer;
+    this.scene.add(layer);
+    this.updateLevelOfDetail();
+  }
+
+  private addCountryOutlines(collection: CountryCollection, rivers: RiverCollection): void {
+    const layer = new THREE.Group();
+    layer.name = "globe-mid";
+    const outlineGeometry = buildCountryOutlineGeometry(collection);
+    const countries = this.buildFatSegments(
+      segmentPositionsFromGeometry(outlineGeometry),
+      OUTLINE_COLOR,
+      OUTLINE_WIDTH,
+      OUTLINE_OPACITY,
       1,
     );
     outlineGeometry.dispose();
     countries.name = "globe-countries";
-    this.lowDetailLines = countries;
-    this.scene.add(countries);
+    layer.add(countries);
+    this.midRiverSource = rivers.lines;
+    this.lowDetailLines = layer;
+    this.lowDetailLines.visible = false;
+    this.scene.add(layer);
+    this.refreshMidRivers();
+    this.updateLevelOfDetail();
+  }
+
+  private refreshMidRivers(): void {
+    if (!this.lowDetailLines) return;
+    const previous = this.lowDetailLines.getObjectByName("globe-mid-rivers");
+    if (previous) {
+      this.lowDetailLines.remove(previous);
+      const lines = previous as LineSegments2;
+      lines.geometry?.dispose();
+      const material = lines.material as LineMaterial;
+      const index = this.outlineMaterials.indexOf(material);
+      if (index >= 0) this.outlineMaterials.splice(index, 1);
+      material?.dispose();
+    }
+    if (this.midRiverSource.length === 0) return;
+    const routeBounds = this.tripRoute.length >= 2 ? coverBounds(this.tripRoute) : null;
+    const clipped =
+      this.tripRoute.length >= 2 && routeBounds
+        ? this.midRiverSource.flatMap((line) => {
+            const bounds = coverBounds(line);
+            const overlaps =
+              bounds[0] <= routeBounds[2] + CRUISE_RIVER_CLEAR_DEG &&
+              bounds[2] >= routeBounds[0] - CRUISE_RIVER_CLEAR_DEG &&
+              bounds[1] <= routeBounds[3] + CRUISE_RIVER_CLEAR_DEG &&
+              bounds[3] >= routeBounds[1] - CRUISE_RIVER_CLEAR_DEG;
+            return overlaps
+              ? clipPolylineAwayFromCover(line, [this.tripRoute], CRUISE_RIVER_CLEAR_DEG)
+              : [line];
+          })
+        : this.midRiverSource;
+    if (clipped.length === 0) return;
+    const riverLines = this.buildFatSegments(
+      densifyPolylinePositions(clipped, RIVER_RADIUS),
+      RIVER_COLOR,
+      RIVER_WIDTH,
+      RIVER_OPACITY,
+      1,
+    );
+    riverLines.name = "globe-mid-rivers";
+    this.lowDetailLines.add(riverLines);
   }
 
   private prepareLineMaterial(material: LineMaterial, dashed: boolean): void {
@@ -1166,6 +1367,7 @@ export class GlobeEngine {
     const material = new LineMaterial({
       color,
       linewidth,
+      worldUnits: false,
       transparent: true,
       opacity,
       depthWrite: false,
@@ -1182,13 +1384,36 @@ export class GlobeEngine {
     return lines;
   }
 
+  private lookingAtCruise(): boolean {
+    if (!this.framedDirection && this.tripRoute.length < 2) return false;
+    const target = this.framedDirection ?? this.routeCenter();
+    if (!target) return false;
+    return this.camera.position.clone().normalize().dot(target) > 0.72;
+  }
+
+  private routeCenter(): THREE.Vector3 | null {
+    if (this.tripRoute.length < 2) return null;
+    const center = new THREE.Vector3();
+    for (const [lon, lat] of this.tripRoute) center.add(lonLatToVector3(lon, lat, 1));
+    if (center.lengthSq() === 0) return null;
+    return center.normalize();
+  }
+
   private updateLevelOfDetail(): void {
-    const close = this.camera.position.length() < DETAIL_DISTANCE;
-    if (close) void this.ensureDetailLayer();
-    const showDetail = close && this.detailReady;
-    if (this.lowDetailLines) this.lowDetailLines.visible = !showDetail;
+    const distance = this.camera.position.length();
+    const close = distance < DETAIL_DISTANCE;
+    const mid = distance < MID_DISTANCE;
+    if (mid) void this.ensureMidLayer();
+    if (close && this.lookingAtCruise()) void this.ensureDetailLayer();
+    const showDetail = close && this.detailReady && this.lookingAtCruise();
+    const showMid = mid && !showDetail && Boolean(this.lowDetailLines);
+    if (this.worldLines) this.worldLines.visible = !showMid && !showDetail;
+    if (this.lowDetailLines) this.lowDetailLines.visible = showMid;
     if (this.detailLayer) this.detailLayer.visible = showDetail;
     if (this.graticule) this.graticule.visible = !close && this.satellite.getOpacity() < 0.2;
+    const lod = showDetail ? "10m" : showMid ? "50m" : "110m";
+    this.canvas.dataset.lineLod = lod;
+    this.canvas.dataset.outlineWidth = OUTLINE_WIDTH.toFixed(2);
   }
 
   private applyImageryStyle(): void {
@@ -1218,6 +1443,32 @@ export class GlobeEngine {
     this.handlers.onImagery?.(visible);
   }
 
+  private ensureMidLayer(): Promise<void> {
+    if (this.lowDetailLines || this.midLoading) return this.midLoading ?? Promise.resolve();
+    this.midLoading = this.loadMidLayer();
+    return this.midLoading;
+  }
+
+  private async loadMidLayer(): Promise<void> {
+    try {
+      const [countryResponse, riverResponse] = await Promise.all([
+        fetch(geoUrl("/geo/countries-50m.geojson")),
+        fetch(geoUrl("/geo/rivers-50m.json")),
+      ]);
+      if (!countryResponse.ok) {
+        throw new Error(`Country outlines failed to load (${countryResponse.status}).`);
+      }
+      const collection = (await countryResponse.json()) as CountryCollection;
+      const rivers = riverResponse.ok
+        ? ((await riverResponse.json()) as RiverCollection)
+        : { lines: [] };
+      if (this.disposed) return;
+      this.addCountryOutlines(collection, rivers);
+    } catch {
+      this.midLoading = null;
+    }
+  }
+
   private ensureDetailLayer(): Promise<void> {
     if (this.detailReady || this.detailLoading) {
       return this.detailLoading ?? Promise.resolve();
@@ -1242,17 +1493,17 @@ export class GlobeEngine {
       );
       const borders = this.buildFatSegments(
         densifyPolylinePositions(outlineLines, OUTLINE_RADIUS),
-        0xf4f1ea,
+        OUTLINE_COLOR,
         OUTLINE_WIDTH,
-        0.86,
+        OUTLINE_OPACITY + 0.08,
         2,
       );
       borders.name = "globe-detail-borders";
       const rivers = this.buildFatSegments(
         densifyPolylinePositions(cruiseRiverOverlay(tile.rivers, tile.riverExtensions), RIVER_RADIUS),
-        0xd7e7f2,
+        RIVER_COLOR,
         RIVER_WIDTH,
-        0.9,
+        RIVER_OPACITY + 0.08,
         2,
       );
       rivers.name = "globe-detail-rivers";
@@ -1329,13 +1580,14 @@ export class GlobeEngine {
 
     const nextFit = this.frameDistance();
     this.controls.maxDistance = Math.max(MAX_DISTANCE, nextFit * 1.18);
-    if (this.tripRoute.length >= 2 && this.framedDirection) {
+    if (this.viewMode === "trip" && this.tripRoute.length >= 2 && this.framedDirection) {
       if (Math.abs(currentDistance - this.framedDistance) < 0.12) {
         this.focusOnRoute(this.tripRoute);
       }
-    } else if (Math.abs(currentDistance - previousFit) < 0.12) {
+    } else if (this.viewMode === "world" && Math.abs(currentDistance - previousFit) < 0.12) {
       this.camera.position.copy(VIEW_DIRECTION).multiplyScalar(nextFit);
       this.controls.update();
+      this.camera.updateMatrixWorld();
     }
     this.fittedDistance = nextFit;
     this.updateRouteStyle();
@@ -1344,7 +1596,9 @@ export class GlobeEngine {
   private animate = (): void => {
     if (this.disposed) return;
     this.frameId = requestAnimationFrame(this.animate);
-    this.gestures.update(performance.now());
+    const now = performance.now();
+    if (this.fly) this.stepFly(now);
+    else this.gestures.update(now);
     this.controls.update();
     this.updateRouteStyle();
     // Let the first frame paint before the 10m tile and its line buffers load.

@@ -128,6 +128,10 @@ export function buildCountryOutlineGeometry(
 
 export type LonLat = [number, number];
 
+export type RiverCollection = {
+  lines: LonLat[][];
+};
+
 export type DetailTile = {
   bbox: [number, number, number, number];
   coastlines: LonLat[][];

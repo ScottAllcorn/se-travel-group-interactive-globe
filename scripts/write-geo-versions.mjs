@@ -2,7 +2,10 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 
 const files = [
+  ["/geo/countries-110m.geojson", "data/countries-110m.geojson"],
+  ["/geo/rivers-110m.json", "data/rivers-110m.json"],
   ["/geo/countries-50m.geojson", "data/countries-50m.geojson"],
+  ["/geo/rivers-50m.json", "data/rivers-50m.json"],
   ["/geo/countries-10m.json", "data/countries-10m.json"],
   ["/geo/danube-region-10m.json", "data/danube-region-10m.json"],
 ];

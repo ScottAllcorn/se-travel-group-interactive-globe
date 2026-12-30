@@ -17,8 +17,20 @@ export function viteStaticCopy() {
       const destDir = path.resolve("dist/geo");
       await mkdir(destDir, { recursive: true });
       await copyFile(
+        path.resolve("data/countries-110m.geojson"),
+        path.join(destDir, "countries-110m.geojson"),
+      );
+      await copyFile(
+        path.resolve("data/rivers-110m.json"),
+        path.join(destDir, "rivers-110m.json"),
+      );
+      await copyFile(
         path.resolve("data/countries-50m.geojson"),
         path.join(destDir, "countries-50m.geojson"),
+      );
+      await copyFile(
+        path.resolve("data/rivers-50m.json"),
+        path.join(destDir, "rivers-50m.json"),
       );
       await copyFile(
         path.resolve("data/danube-region-10m.json"),

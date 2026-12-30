@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
+import { flyToTrip } from "./fly-to-trip.mjs";
 
 const baseUrl = process.env.GLOBE_BASE_URL || "http://127.0.0.1:8787";
 
@@ -29,6 +30,7 @@ async function login(page) {
   await page.fill("#password", password);
   await page.click("button[type=submit]");
   await page.waitForSelector('[data-app-ready="true"]', { timeout: 30000 });
+  await flyToTrip(page);
   await page.waitForFunction(() => document.querySelectorAll(".flag-pin-button").length >= 7);
   await page.waitForTimeout(400);
 }
@@ -48,11 +50,15 @@ for (const viewport of [
   const flags = await page.evaluate(() =>
     [...document.querySelectorAll(".flag-pin-button")].map((button) => {
       const cloth = button.querySelector(".flag-cloth").getBoundingClientRect();
+      const name = button.querySelector(".flag-name")?.getBoundingClientRect();
       return {
         id: button.getAttribute("data-stop-id"),
         label: button.getAttribute("aria-label"),
         x: cloth.left + cloth.width / 2,
         y: cloth.top + cloth.height / 2,
+        nameX: name ? name.left + name.width / 2 : null,
+        nameY: name ? name.top + name.height / 2 : null,
+        nameText: button.querySelector(".flag-name")?.textContent || "",
       };
     }),
   );
@@ -70,6 +76,23 @@ for (const viewport of [
       console.log(`${viewport.name}: ${flag.label} cloth opened that stop`);
     }
     if (opened) {
+      await page.locator(".stop-sheet-close").click();
+      await page.waitForTimeout(150);
+    }
+    if (flag.nameX == null || flag.nameY == null) {
+      fail(`${viewport.name}: ${flag.label} is missing its attached name`);
+      continue;
+    }
+    if (viewport.touch) await page.touchscreen.tap(flag.nameX, flag.nameY);
+    else await page.mouse.click(flag.nameX, flag.nameY);
+    const named = await sheet.isVisible().catch(() => false);
+    const namedTitle = named ? await page.locator("#stop-sheet-title").innerText() : "";
+    if (!named || !namedTitle.includes(stopName)) {
+      fail(`${viewport.name}: tapping ${flag.nameText || flag.label} label opened ${named ? namedTitle.slice(0, 60) : "nothing"}`);
+    } else {
+      console.log(`${viewport.name}: ${flag.nameText} label opened that stop`);
+    }
+    if (named) {
       await page.locator(".stop-sheet-close").click();
       await page.waitForTimeout(150);
     }
