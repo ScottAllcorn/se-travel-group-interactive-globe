@@ -235,6 +235,7 @@ export default {
 
     if (
       (pathname === "/geo/countries-50m.geojson" ||
+        pathname === "/geo/countries-10m.json" ||
         pathname === "/geo/danube-region-10m.json") &&
       request.method === "GET"
     ) {

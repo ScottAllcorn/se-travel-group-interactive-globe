@@ -102,33 +102,34 @@ function densifyOnSphere(
   return points;
 }
 
-function splitDashSegments(
+function splitScreenDashSegments(
   points: THREE.Vector3[],
-  dashLength: number,
-  gapLength: number,
+  screen: ScreenPoint[],
+  dashPx: number,
+  gapPx: number,
 ): THREE.Vector3[][] {
-  if (points.length < 2 || dashLength <= 0) return [];
+  if (points.length < 2 || screen.length !== points.length || dashPx <= 0) return [];
   const dashes: THREE.Vector3[][] = [];
   let drawing = true;
-  let remaining = dashLength;
+  let remaining = dashPx;
   let current: THREE.Vector3[] = [points[0].clone()];
 
   for (let i = 0; i < points.length - 1; i += 1) {
-    const start = points[i];
-    const end = points[i + 1];
-    const segmentLength = start.distanceTo(end);
-    if (segmentLength <= 1e-8) continue;
+    const startScreen = screen[i];
+    const endScreen = screen[i + 1];
+    const segmentLength = Math.hypot(endScreen.x - startScreen.x, endScreen.y - startScreen.y);
+    if (segmentLength <= 1e-4) continue;
     let traveled = 0;
-    while (traveled < segmentLength - 1e-9) {
+    while (traveled < segmentLength - 1e-6) {
       const step = Math.min(remaining, segmentLength - traveled);
-      const next = start.clone().lerp(end, (traveled + step) / segmentLength);
-      if (drawing) current.push(next.clone());
+      const next = points[i].clone().lerp(points[i + 1], (traveled + step) / segmentLength);
+      if (drawing) current.push(next);
       traveled += step;
       remaining -= step;
-      if (remaining > 1e-9) continue;
+      if (remaining > 1e-6) continue;
       if (drawing && current.length >= 2) dashes.push(current);
       drawing = !drawing;
-      remaining = drawing ? dashLength : gapLength;
+      remaining = drawing ? dashPx : gapPx;
       current = drawing ? [next.clone()] : [];
     }
   }
@@ -146,10 +147,12 @@ const SCENIC_RADIUS = 1.0026;
 const MARKER_RADIUS = GLOBE_RADIUS;
 const ROUTE_CORE_WIDTH = 2.6;
 const ROUTE_GLOW_WIDTH = 3.4;
-const SCENIC_CORE_WIDTH = 4.4;
-const SCENIC_GLOW_WIDTH = 5.4;
-const SCENIC_DASH_PX = 9;
-const SCENIC_GAP_PX = 7;
+const SCENIC_CORE_WIDTH = 1.6;
+const SCENIC_GLOW_WIDTH = 2;
+const SCENIC_COVER_WIDTH = 5.6;
+// Long enough to read as a dash, short enough that framed mobile Wachau still shows two.
+const SCENIC_DASH_PX = 6;
+const SCENIC_GAP_PX = 6;
 const DETAIL_DISTANCE = 2.05;
 const OUTLINE_RADIUS = 1.0032;
 const RIVER_RADIUS = 1.002;
@@ -162,6 +165,7 @@ export type TripOverlay = {
   route: LonLat[];
   segments: { style: string; coordinates: LonLat[] }[];
   stops: { id: string; lon: number; lat: number; kind?: string; sortOrder?: number }[];
+  countries?: { id: string; name: string; lon: number; lat: number }[];
 };
 
 export type ProjectedMarker = {
@@ -179,10 +183,24 @@ export type ScreenPoint = {
   y: number;
 };
 
+export type ProjectedCountry = {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  visible: boolean;
+  opacity: number;
+  fontSize: number;
+};
+
 export type GlobeEngineHandlers = {
   onReady?: () => void;
   onError?: (message: string) => void;
-  onMarkers?: (markers: ProjectedMarker[], route: ScreenPoint[]) => void;
+  onMarkers?: (
+    markers: ProjectedMarker[],
+    route: ScreenPoint[],
+    countries: ProjectedCountry[],
+  ) => void;
 };
 
 export class GlobeEngine {
@@ -201,6 +219,7 @@ export class GlobeEngine {
   private fittedDistance = 5;
   private tripStops: { id: string; lon: number; lat: number; kind?: string; sortOrder?: number }[] = [];
   private tripRoute: LonLat[] = [];
+  private tripCountries: { id: string; name: string; lon: number; lat: number }[] = [];
   private framedDirection: THREE.Vector3 | null = null;
   private framedDistance = 0;
   private readonly lineMaterials: LineMaterial[] = [];
@@ -208,7 +227,7 @@ export class GlobeEngine {
   private readonly outlineMaterials: LineMaterial[] = [];
   private dashClock = 0;
   private scenicPieces: LonLat[][] = [];
-  private scenicDashLength = 0;
+  private scenicViewKey = "";
   private readonly scenicLines: Line2[] = [];
   private lowDetailLines: LineSegments2 | null = null;
   private detailLayer: THREE.Group | null = null;
@@ -317,15 +336,23 @@ export class GlobeEngine {
   }
 
   setTripOverlay(trip: TripOverlay | null): void {
+    const previousRoute = this.tripRoute;
     this.clearTripOverlay();
     this.tripStops = trip?.stops ?? [];
     this.tripRoute = trip?.route ?? [];
+    this.tripCountries = trip?.countries ?? [];
     if (!trip) {
       this.framedDirection = null;
       this.framedDistance = 0;
       this.emitMarkers();
       return;
     }
+    const routeChanged =
+      previousRoute.length !== trip.route.length ||
+      previousRoute.some(
+        (point, index) =>
+          point[0] !== trip.route[index]?.[0] || point[1] !== trip.route[index]?.[1],
+      );
 
     const smoothed = trip.route.length >= 2 ? smoothRoute(trip.route) : [];
     if (smoothed.length >= 2) {
@@ -354,7 +381,7 @@ export class GlobeEngine {
       }
     }
 
-    if (trip.route.length >= 2) {
+    if (trip.route.length >= 2 && (routeChanged || this.framedDistance === 0)) {
       this.focusOnRoute(trip.route);
     }
     this.emitMarkers();
@@ -377,7 +404,7 @@ export class GlobeEngine {
     this.dashedMaterials.length = 0;
     this.scenicLines.length = 0;
     this.scenicPieces = [];
-    this.scenicDashLength = 0;
+    this.scenicViewKey = "";
   }
 
   private addRouteStroke(
@@ -401,25 +428,39 @@ export class GlobeEngine {
     this.rebuildScenicDashes(true);
   }
 
-  private scenicDashMetrics(): { dash: number; gap: number } {
-    const height = this.canvas.clientHeight || 1;
-    const distance = this.camera.position.length();
-    const surfaceDistance = Math.max(0.03, distance - GLOBE_RADIUS);
-    const fov = THREE.MathUtils.degToRad(this.camera.fov);
-    const worldPerPixel = (2 * surfaceDistance * Math.tan(fov / 2)) / height;
+  private currentScenicViewKey(): string {
+    const position = this.camera.position;
+    const quaternion = this.camera.quaternion;
+    return [
+      position.x.toFixed(4),
+      position.y.toFixed(4),
+      position.z.toFixed(4),
+      quaternion.x.toFixed(4),
+      quaternion.y.toFixed(4),
+      quaternion.z.toFixed(4),
+      quaternion.w.toFixed(4),
+      this.canvas.clientWidth || 1,
+      this.canvas.clientHeight || 1,
+    ].join(",");
+  }
+
+  private projectScenicPoint(point: THREE.Vector3, width: number, height: number): ScreenPoint | null {
+    this.projected.copy(point).project(this.camera);
+    if (this.projected.z > 1) return null;
     return {
-      dash: SCENIC_DASH_PX * worldPerPixel,
-      gap: SCENIC_GAP_PX * worldPerPixel,
+      x: (this.projected.x * 0.5 + 0.5) * width,
+      y: (-this.projected.y * 0.5 + 0.5) * height,
     };
   }
 
   private rebuildScenicDashes(force = false): void {
     if (this.scenicPieces.length === 0) return;
-    const { dash, gap } = this.scenicDashMetrics();
-    if (!force && this.scenicDashLength > 0 && Math.abs(dash - this.scenicDashLength) / this.scenicDashLength < 0.08) {
-      return;
-    }
-    this.scenicDashLength = dash;
+    const viewKey = this.currentScenicViewKey();
+    if (!force && viewKey === this.scenicViewKey) return;
+    this.scenicViewKey = viewKey;
+    this.camera.updateMatrixWorld();
+    const width = this.canvas.clientWidth || 1;
+    const height = this.canvas.clientHeight || 1;
     for (const line of this.scenicLines) {
       this.overlays.remove(line);
       line.geometry.dispose();
@@ -433,28 +474,53 @@ export class GlobeEngine {
 
     for (const piece of this.scenicPieces) {
       const points = densifyOnSphere(piece, SCENIC_RADIUS);
-      for (const dashPoints of splitDashSegments(points, dash, gap)) {
+      const screen: ScreenPoint[] = [];
+      const visiblePoints: THREE.Vector3[] = [];
+      for (const point of points) {
+        const projected = this.projectScenicPoint(point, width, height);
+        if (!projected) continue;
+        visiblePoints.push(point);
+        screen.push(projected);
+      }
+      if (visiblePoints.length < 2) continue;
+      const cover = this.buildFatLineFromPoints(
+        visiblePoints,
+        0x080808,
+        SCENIC_COVER_WIDTH,
+        1,
+        6.5,
+      );
+      this.scenicLines.push(cover);
+      this.overlays.add(cover);
+      // Split in CSS pixels so dash and gap stay the same size at every zoom.
+      for (const dashPoints of splitScreenDashSegments(visiblePoints, screen, SCENIC_DASH_PX, SCENIC_GAP_PX)) {
+        if (dashPoints.length < 2) continue;
+        // One straight stroke per dash. A multi-point fat line caps every
+        // joint, and those caps are what made short dashes read as blobs.
+        const stroke = [dashPoints[0], dashPoints[dashPoints.length - 1]];
         const glow = this.buildFatLineFromPoints(
-          dashPoints,
+          stroke,
           0xfff4d2,
           SCENIC_GLOW_WIDTH,
           0.34,
           7,
+          false,
+          true,
         );
         const core = this.buildFatLineFromPoints(
-          dashPoints,
+          stroke,
           0xffffff,
           SCENIC_CORE_WIDTH,
           1,
           8,
+          false,
+          true,
         );
         this.scenicLines.push(glow, core);
         this.overlays.add(glow);
         this.overlays.add(core);
       }
     }
-    const width = this.canvas.clientWidth || 1;
-    const height = this.canvas.clientHeight || 1;
     const pixelRatio = this.renderer.getPixelRatio();
     for (const line of this.scenicLines) {
       const material = line.material as LineMaterial;
@@ -490,6 +556,7 @@ export class GlobeEngine {
     opacity: number,
     renderOrder: number,
     dashed = false,
+    buttCaps = false,
   ): Line2 {
     const geometry = new LineGeometry();
     geometry.setFromPoints(points);
@@ -508,6 +575,7 @@ export class GlobeEngine {
     material.resolution.set(this.canvas.clientWidth || 1, this.canvas.clientHeight || 1);
     material.userData.baseWidth = linewidth;
     this.prepareLineMaterial(material, dashed);
+    if (buttCaps) this.prepareButtCaps(material);
     this.lineMaterials.push(material);
     if (dashed) this.dashedMaterials.push(material);
     const line = new Line2(geometry, material);
@@ -534,8 +602,8 @@ export class GlobeEngine {
     let high = Math.max(MAX_DISTANCE, this.frameDistance());
     let best = high;
     const mobile = this.camera.aspect < 1;
-    const padX = mobile ? 0.93 : 0.9;
-    const padY = mobile ? 0.7 : 0.76;
+    const padX = mobile ? 0.8 : 0.9;
+    const padY = mobile ? 0.68 : 0.76;
 
     for (let step = 0; step < 20; step += 1) {
       const mid = (low + high) / 2;
@@ -617,7 +685,38 @@ export class GlobeEngine {
         y: (-this.projected.y * 0.5 + 0.5) * height,
       });
     }
-    this.handlers.onMarkers(markers, route);
+    const countries = this.tripCountries.map((country) => {
+      lonLatToVector3(country.lon, country.lat, MARKER_RADIUS, this.world);
+      const facing = this.world.clone().normalize().dot(cameraDir) > 0.12;
+      this.projected.copy(this.world).project(this.camera);
+      const visible =
+        facing &&
+        this.projected.z < 1 &&
+        this.projected.x >= -1.05 &&
+        this.projected.x <= 1.05 &&
+        this.projected.y >= -1.05 &&
+        this.projected.y <= 1.05;
+      const framed = this.framedDistance > 0 ? this.framedDistance : 2.2;
+      const zoom = framed / Math.max(cameraDistance, 0.2);
+      const fontSize = Math.min(18, Math.max(10, 12.5 * Math.pow(zoom, 0.32)));
+      let opacity = 0.42;
+      if (!showLabels || cameraDistance > framed * 1.22) {
+        const fadeStart = framed * 1.22;
+        const fadeEnd = framed * 1.85;
+        opacity *= Math.max(0, 1 - (cameraDistance - fadeStart) / (fadeEnd - fadeStart));
+      }
+      if (!showLabels && cameraDistance > framed * 1.28) opacity = 0;
+      return {
+        id: country.id,
+        name: country.name,
+        x: (this.projected.x * 0.5 + 0.5) * width,
+        y: (-this.projected.y * 0.5 + 0.5) * height,
+        visible: visible && opacity > 0.04,
+        opacity,
+        fontSize,
+      };
+    });
+    this.handlers.onMarkers(markers, route, countries);
   }
 
   private updateRouteStyle(): void {
@@ -638,17 +737,6 @@ export class GlobeEngine {
   }
 
   private updateDashSize(): void {
-    const height = this.canvas.clientHeight || 1;
-    const distance = this.camera.position.length();
-    const surfaceDistance = Math.max(0.03, distance - GLOBE_RADIUS);
-    const fov = THREE.MathUtils.degToRad(this.camera.fov);
-    const worldPerPixel = (2 * surfaceDistance * Math.tan(fov / 2)) / height;
-    const dashSize = SCENIC_DASH_PX * worldPerPixel;
-    const gapSize = SCENIC_GAP_PX * worldPerPixel;
-    for (const material of this.dashedMaterials) {
-      material.dashSize = dashSize;
-      material.gapSize = gapSize;
-    }
     this.rebuildScenicDashes();
   }
 
@@ -734,6 +822,18 @@ export class GlobeEngine {
       );
     };
     material.customProgramCacheKey = () => "scenic-dash-aa";
+  }
+
+  private prepareButtCaps(material: LineMaterial): void {
+    // Screen-space fat lines extend round caps past each segment. Discard those
+    // cap pixels so a scenic dash stays a short stroke instead of a pill.
+    material.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "void main() {",
+        "void main() {\n\t\t\t\tif ( vUv.y < -1.0 || vUv.y > 1.0 ) discard;",
+      );
+    };
+    material.customProgramCacheKey = () => "scenic-butt-cap";
   }
 
   private buildFatSegments(

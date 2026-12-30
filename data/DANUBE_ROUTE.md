@@ -1,6 +1,6 @@
 # Danube Route Geometry
 
-The sample cruise path in `data/danube-budapest-regensburg.geojson` is a clipped and joined centerline of the Danube from Budapest to Regensburg. The ship sails upstream.
+The sample cruise path in `data/danube-budapest-regensburg.geojson` is a clipped and joined centerline of the Danube from Budapest to Regensburg. The route runs upstream.
 
 ## Source
 

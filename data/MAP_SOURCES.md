@@ -19,7 +19,15 @@ The globe draws vector outlines only. Coastlines, borders, rivers, and the cruis
   - https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_rivers_lake_centerlines.geojson
 - File in this repo: `data/danube-region-10m.json`
 - Clip: longitude 7 to 24, latitude 43.5 to 52.5, with a small edge pad so lines continue across the tile boundary
-- Use: lazy-loaded when the camera zooms in on the cruise region. The full 10m world files are not shipped.
+- Use: lazy-loaded when the camera zooms in on the cruise region. The full 10m coastline, boundary, and river files are not shipped.
+
+## Country labels
+
+- Dataset: Natural Earth 1:10m Admin 0 Countries
+- Source GeoJSON: https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_0_countries.geojson
+- File in this repo: `data/countries-10m.json`
+- Processing: named country polygons, simplified for runtime lookup and kept in longitude/latitude
+- Use: the signed-in globe intersects each trip route and its stop coordinates with these polygons, then places a country label for every country the trip passes through. Nothing is hard-coded per trip.
 
 ## Cruise route
 

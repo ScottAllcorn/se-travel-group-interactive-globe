@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import {
   GlobeEngine,
+  type ProjectedCountry,
   type ProjectedMarker,
   type ScreenPoint,
   type TripOverlay,
@@ -12,7 +13,11 @@ type GlobeCanvasProps = {
   trip: TripOverlay | null;
   onReady: () => void;
   onError: (message: string) => void;
-  onMarkers: (markers: ProjectedMarker[], route: ScreenPoint[]) => void;
+  onMarkers: (
+    markers: ProjectedMarker[],
+    route: ScreenPoint[],
+    countries: ProjectedCountry[],
+  ) => void;
 };
 
 export function GlobeCanvas({
