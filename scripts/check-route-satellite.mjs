@@ -80,9 +80,10 @@ function routeAt(png, x, y) {
   const r = png.pixels[i];
   const g = png.pixels[i + 1];
   const b = png.pixels[i + 2];
-  // Width is the gold cruise stroke. Scenic dashes are a separate white stroke
-  // and would inflate the measurement where they sit on the same bend.
-  return r > 210 && g > 130 && b < 130 && r > g + 40 && g > b + 30;
+  // Width is the gold cruise stroke, including the blended edge of a 2 CSS px
+  // line. A stricter core-only cutoff measured about 1 CSS px and failed a
+  // stroke that is actually 2 CSS px. Scenic dashes are white and stay out.
+  return r > 195 && g > 120 && b < 140 && r > g + 30 && g > b + 20;
 }
 
 async function wheelAt(page, point, deltaY) {

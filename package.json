@@ -27,7 +27,9 @@
     "test:zoom-coverage": "node scripts/check-zoom-coverage.mjs",
     "test:flag-lock": "node scripts/check-flag-lock.mjs",
     "test:satellite-seams": "node scripts/check-satellite-seams.mjs",
-    "test:footnote": "node scripts/check-footnote.mjs"
+    "test:footnote": "node scripts/check-footnote.mjs",
+    "test:line-segments": "node --experimental-strip-types scripts/check-line-segments.ts",
+    "test:live": "node scripts/run-live-tests.mjs"
   },
   "dependencies": {
     "@fontsource/josefin-sans": "^5.2.8",

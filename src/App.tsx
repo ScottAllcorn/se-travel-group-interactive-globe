@@ -565,6 +565,7 @@ function placeFixedCountryLabels(
   stageWidth: number,
   sizes: Record<string, LabelSize>,
   route: ScreenPoint[],
+  clusters: { x: number; y: number; label: string; showName: boolean }[] = [],
 ): CountryLabelLayout[] {
   const compact = stageWidth < 760;
   const stage = document.querySelector(".globe-stage")?.getBoundingClientRect();
@@ -584,6 +585,10 @@ function placeFixedCountryLabels(
     const hitsFlag = markers.some(
       (marker) => marker.visible && overlapArea(rect, inflateRect(flagRect(marker), 4)) > 0,
     );
+    const hitsCluster = clusters.some((cluster) => {
+      const badge = { x: cluster.x - 22, y: cluster.y - 44, w: 44, h: 44 };
+      return overlapArea(rect, inflateRect(badge, 4)) > 0;
+    });
     const hitsStop = [...labels.values()].some(
       (label) =>
         label.showLabels &&
@@ -594,6 +599,7 @@ function placeFixedCountryLabels(
     );
     const collide =
       hitsFlag ||
+      hitsCluster ||
       hitsStop ||
       hitsOther ||
       rectHitsRoute(rect, route, 12) ||
@@ -869,15 +875,36 @@ export function App({
 
   const repairedCountries = useMemo(() => {
     if (viewMode === "flying") return [];
+    const clusters = clusteredView
+      ? flagGroups.clusters.map((cluster) => {
+          const label = clusterTripLabel(trip?.title ?? null, cluster.count);
+          const showName =
+            cluster.x + 18 + label.length * 7 < stageSize.width - 12 && cluster.y > 28;
+          return { x: cluster.x, y: cluster.y, label, showName };
+        })
+      : [];
     return placeFixedCountryLabels(
       countryPoints,
-      markers,
+      clusteredView ? layoutMarkers : markers,
       repairedMarkers,
       stageSize.width,
       countrySizes,
       routeScreen,
+      clusters,
     );
-  }, [countryPoints, markers, repairedMarkers, stageSize, countrySizes, routeScreen, viewMode]);
+  }, [
+    countryPoints,
+    markers,
+    layoutMarkers,
+    repairedMarkers,
+    stageSize,
+    countrySizes,
+    routeScreen,
+    viewMode,
+    clusteredView,
+    flagGroups,
+    trip,
+  ]);
 
   useLayoutEffect(() => {
     const stage = document.querySelector(".globe-stage");
@@ -1034,6 +1061,22 @@ export function App({
                 const label = clusterTripLabel(trip?.title ?? null, cluster.count);
                 const labelFits =
                   cluster.x + 18 + label.length * 7 < stageSize.width - 12 && cluster.y > 28;
+                const nameRect = {
+                  x: cluster.x + 12,
+                  y: cluster.y - 40,
+                  w: label.length * 7.2 + 16,
+                  h: 22,
+                };
+                const hitsCountry = repairedCountries.some(
+                  (country) =>
+                    country.opacity > 0.05 &&
+                    overlapArea(inflateRect(nameRect, 8), {
+                      x: country.x - country.w / 2,
+                      y: country.y - country.h / 2,
+                      w: country.w,
+                      h: country.h,
+                    }) > 0,
+                );
                 return (
                   <button
                     key={cluster.id}
@@ -1046,7 +1089,7 @@ export function App({
                   >
                     <span className="flag-cluster-pin" aria-hidden="true" />
                     <span className="flag-cluster-badge">{cluster.count}</span>
-                    {labelFits ? <span className="flag-cluster-name">{label}</span> : null}
+                    {labelFits && !hitsCountry ? <span className="flag-cluster-name">{label}</span> : null}
                   </button>
                 );
               })
@@ -1070,7 +1113,7 @@ export function App({
                     <span className="flag-pole" />
                     <span className="flag-cloth" />
                   </span>
-                  {marker.showLabels && viewMode !== "flying" ? (
+                  {marker.showLabels && viewMode !== "flying" && !clusteredView ? (
                     <span
                       className={`flag-name flag-label-button${stop.kind === "scenic" ? " is-scenic" : ""}`}
                       data-stop-label={stop.id}

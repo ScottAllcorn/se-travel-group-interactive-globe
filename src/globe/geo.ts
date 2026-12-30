@@ -143,6 +143,17 @@ export type DetailTile = {
   };
 };
 
+export function outlinePositionsFromLines(
+  lines: LonLat[][],
+  radius = LINE_RADIUS,
+): number[] {
+  const positions: number[] = [];
+  for (const line of lines) {
+    appendRing(positions, line, radius);
+  }
+  return positions;
+}
+
 export function densifyPolylinePositions(
   lines: LonLat[][],
   radius: number,
@@ -154,6 +165,8 @@ export function densifyPolylinePositions(
   const point = new THREE.Vector3();
   const previous = new THREE.Vector3();
 
+  // Each part is a separate strip. The last point of one part is never joined
+  // to the first point of the next.
   for (const line of lines) {
     if (line.length < 2) continue;
     for (let i = 0; i < line.length - 1; i += 1) {

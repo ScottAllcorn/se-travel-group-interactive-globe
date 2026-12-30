@@ -113,6 +113,8 @@ for (const viewport of [
     fail(`${viewport.name}: mid-zoom Europe span was ${view.span.toFixed(1)} km`);
   }
   if (view.clusters < 1) fail(`${viewport.name}: mid-zoom Europe did not cluster the Danube flags`);
+  const stopLabels = await page.locator(".flag-name").count();
+  if (stopLabels > 0) fail(`${viewport.name}: clustered view still showed ${stopLabels} stop labels`);
   const markers = [];
   for (const box of view.boxes) {
     markers.push(box);

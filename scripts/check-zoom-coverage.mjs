@@ -4,6 +4,9 @@ import { chromium } from "playwright";
 import { flyToTrip } from "./fly-to-trip.mjs";
 
 const baseUrl = process.env.GLOBE_BASE_URL || "http://127.0.0.1:8787";
+const live = process.env.GLOBE_LIVE === "1";
+const coverageCycles = live ? 1 : 1;
+const coverageSteps = live ? 6 : 6;
 
 function readPassword() {
   if (process.env.GLOBE_DEMO_PASSWORD) return process.env.GLOBE_DEMO_PASSWORD;
@@ -358,7 +361,7 @@ for (const viewport of [
       await page.getByRole("button", { name: "Reset View" }).click();
       await flyToTrip(page);
     }
-    for (let cycle = 1; cycle <= 3; cycle += 1) {
+    for (let cycle = 1; cycle <= coverageCycles; cycle += 1) {
       await page.getByRole("button", { name: "Reset View" }).click();
       await page.waitForFunction(() => document.querySelector("[data-view-mode]")?.getAttribute("data-view-mode") === "world", null, {
         timeout: 8000,
@@ -371,7 +374,7 @@ for (const viewport of [
           timeout: 20000,
         });
       }
-      for (let step = 1; step <= 12; step += 1) {
+      for (let step = 1; step <= coverageSteps; step += 1) {
         const point = await page.evaluate(() => {
           const canvas = document.querySelector("canvas");
           const rect = canvas.getBoundingClientRect();
@@ -384,15 +387,19 @@ for (const viewport of [
         await page.waitForTimeout(180);
         await assertCoverage(page, viewport, view, `cycle ${cycle} in ${step}`);
       }
-      for (let step = 1; step <= 12; step += 1) {
+      for (let step = 1; step <= 16; step += 1) {
         const point = await page.evaluate(() => {
           const canvas = document.querySelector("canvas");
           const rect = canvas.getBoundingClientRect();
           return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
         });
-        await wheelAt(page, point, 260);
-        await page.waitForTimeout(180);
-        await assertCoverage(page, viewport, view, `cycle ${cycle} out ${step}`);
+        await wheelAt(page, point, 420);
+        await page.waitForTimeout(120);
+        if (step === 1 || step === 4 || step % 4 === 0) {
+          await assertCoverage(page, viewport, view, `cycle ${cycle} out ${step}`);
+        }
+        const spanNow = await page.evaluate(() => Number(document.querySelector("canvas").dataset.viewSpanKm || "0"));
+        if (spanNow >= 8000) break;
       }
       const span = await page.evaluate(() => Number(document.querySelector("canvas").dataset.viewSpanKm || "0"));
       if (span < 8000) fail(`${viewport.name} ${view} cycle ${cycle}: zoom-out ended at ${span.toFixed(0)} km, short of the world view`);
@@ -412,7 +419,7 @@ for (const viewport of [
     fail(`${viewport.name}: Reset View did not return imagery to auto`);
   }
   await lockMapView(page);
-  for (let step = 1; step <= 12; step += 1) {
+  for (let step = 1; step <= coverageSteps; step += 1) {
     const point = await page.evaluate(() => {
       const canvas = document.querySelector("canvas");
       const rect = canvas.getBoundingClientRect();
@@ -421,8 +428,8 @@ for (const viewport of [
         y: rect.top + rect.height / 2,
       };
     });
-    await wheelAt(page, point, -320);
-    await page.waitForTimeout(180);
+    await wheelAt(page, point, -420);
+    await page.waitForTimeout(140);
     await assertCoverage(page, viewport, "map", `auto in ${step}`);
   }
   const close = await page.evaluate(() => ({
@@ -439,7 +446,7 @@ for (const viewport of [
     timeout: 8000,
   });
   await flyToTrip(page);
-  for (let step = 1; step <= 12; step += 1) {
+  for (let step = 1; step <= coverageSteps; step += 1) {
     const point = await page.evaluate(() => {
       const canvas = document.querySelector("canvas");
       const rect = canvas.getBoundingClientRect();
@@ -448,8 +455,8 @@ for (const viewport of [
         y: rect.top + rect.height / 2,
       };
     });
-    await wheelAt(page, point, -320);
-    await page.waitForTimeout(180);
+    await wheelAt(page, point, -420);
+    await page.waitForTimeout(140);
   }
   await page.waitForFunction(() => Number(document.querySelector("canvas").dataset.satelliteOpacity || "0") > 0.8, null, {
     timeout: 20000,

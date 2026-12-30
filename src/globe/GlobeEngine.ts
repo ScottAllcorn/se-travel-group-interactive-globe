@@ -6,215 +6,26 @@ import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import {
-  buildCountryOutlineGeometry,
   buildGraticuleGeometry,
   densifyPolylinePositions,
   GLOBE_RADIUS,
   lonLatToVector3,
-  segmentPositionsFromGeometry,
+  outlinePositionsFromLines,
   type CountryCollection,
   type DetailTile,
   type RiverCollection,
 } from "./geo";
+import {
+  clipLinesOutsideBounds,
+  countryOutlineLines,
+  cruiseRiverOverlay,
+  detailOutlineLines,
+  midRiverLines,
+} from "./lineLayers";
 import { geoUrl } from "./geoVersions";
 import { SatelliteLayer, viewSpanKm, type ImageryMode } from "./satellite";
 import { GlobeGestures, hitGlobeAt, projectWorld } from "./gestures";
 import { vectorToLonLat } from "./geo";
-
-// Natural Earth approaches Regensburg and Budapest stay offset from the OSM
-// centerline by up to about 0.19 deg, so the clip has to cover that at every zoom.
-const CRUISE_RIVER_CLEAR_DEG = 0.22;
-// The OSM extensions stay the drawn river past each cruise end. Natural Earth
-// sits up to about 0.25 deg off those extensions, so a tight clip left a second
-// pale line beside the route at mid zoom.
-const EXTENSION_RIVER_CLEAR_DEG = 0.28;
-// Natural Earth boundaries follow the Danube within about 0.15 deg of the OSM
-// centerline. Left drawn, that border reads as a second pale river beside the route.
-const BORDER_COVER_CLEAR_DEG = 0.16;
-const CLIP_SAMPLE_DEG = 0.012;
-const CRUISE_END_MATCH_DEG = 0.002;
-
-function nearestLineDistance(lon: number, lat: number, line: LonLat[]): number {
-  let min = Number.POSITIVE_INFINITY;
-  for (let i = 0; i < line.length - 1; i += 1) {
-    const [lonA, latA] = line[i];
-    const [lonB, latB] = line[i + 1];
-    const dx = lonB - lonA;
-    const dy = latB - latA;
-    const lengthSq = dx * dx + dy * dy || 1e-15;
-    const t = Math.min(1, Math.max(0, ((lon - lonA) * dx + (lat - latA) * dy) / lengthSq));
-    const distance = Math.hypot(lon - (lonA + dx * t), lat - (latA + dy * t));
-    if (distance < min) min = distance;
-  }
-  if (line.length === 1) {
-    return Math.hypot(line[0][0] - lon, line[0][1] - lat);
-  }
-  return min;
-}
-
-function nearPoint(point: LonLat, target: LonLat): boolean {
-  return Math.hypot(point[0] - target[0], point[1] - target[1]) <= CRUISE_END_MATCH_DEG;
-}
-
-function coverBounds(line: LonLat[]): [number, number, number, number] {
-  let minLon = Number.POSITIVE_INFINITY;
-  let minLat = Number.POSITIVE_INFINITY;
-  let maxLon = Number.NEGATIVE_INFINITY;
-  let maxLat = Number.NEGATIVE_INFINITY;
-  for (const point of line) {
-    if (point[0] < minLon) minLon = point[0];
-    if (point[1] < minLat) minLat = point[1];
-    if (point[0] > maxLon) maxLon = point[0];
-    if (point[1] > maxLat) maxLat = point[1];
-  }
-  return [minLon, minLat, maxLon, maxLat];
-}
-
-function nearCover(
-  lon: number,
-  lat: number,
-  covers: LonLat[][],
-  bounds: [number, number, number, number][],
-  clear: number,
-): boolean {
-  for (let i = 0; i < covers.length; i += 1) {
-    const [minLon, minLat, maxLon, maxLat] = bounds[i];
-    if (lon < minLon - clear || lon > maxLon + clear || lat < minLat - clear || lat > maxLat + clear) {
-      continue;
-    }
-    if (nearestLineDistance(lon, lat, covers[i]) <= clear) return true;
-  }
-  return false;
-}
-
-function clipPolylineAwayFromCover(
-  line: LonLat[],
-  covers: LonLat[][],
-  clear: number,
-): LonLat[][] {
-  if (line.length < 2 || covers.length === 0) return line.length >= 2 ? [line] : [];
-  const bounds = covers.map(coverBounds);
-  const pieces: LonLat[][] = [];
-  let current: LonLat[] = [];
-  const hidden = (lon: number, lat: number) => nearCover(lon, lat, covers, bounds, clear);
-  const flush = () => {
-    if (current.length >= 2) pieces.push(current);
-    current = [];
-  };
-
-  if (!hidden(line[0][0], line[0][1])) current.push(line[0]);
-  for (let i = 1; i < line.length; i += 1) {
-    const [lonA, latA] = line[i - 1];
-    const [lonB, latB] = line[i];
-    const span = Math.hypot(lonB - lonA, latB - latA);
-    const steps = Math.max(1, Math.ceil(span / CLIP_SAMPLE_DEG));
-    for (let step = 1; step <= steps; step += 1) {
-      const t = step / steps;
-      const lon = lonA + (lonB - lonA) * t;
-      const lat = latA + (latB - latA) * t;
-      if (hidden(lon, lat)) {
-        flush();
-        continue;
-      }
-      const point: LonLat = step === steps ? line[i] : [lon, lat];
-      const previous = current[current.length - 1];
-      if (!previous || previous[0] !== point[0] || previous[1] !== point[1]) current.push(point);
-    }
-  }
-  flush();
-  return pieces;
-}
-
-function danubeCoverLines(
-  rivers: LonLat[][],
-  extensions: { west: LonLat[]; south: LonLat[] } | undefined,
-): LonLat[][] {
-  if (rivers.length === 0) return [];
-  let cruise = rivers[0];
-  for (const line of rivers) {
-    if (line.length > cruise.length) cruise = line;
-  }
-  const covers = [cruise];
-  if (extensions?.west && extensions.west.length >= 2) covers.push(extensions.west);
-  if (extensions?.south && extensions.south.length >= 2) covers.push(extensions.south);
-  return covers;
-}
-
-function clipRiverAwayFromCruise(
-  line: LonLat[],
-  cruise: LonLat[],
-  extensions: LonLat[][],
-): LonLat[][] {
-  const cruiseStart = cruise[0];
-  const cruiseEnd = cruise[cruise.length - 1];
-  const continuation = nearPoint(line[0], cruiseStart) ||
-    nearPoint(line[0], cruiseEnd) ||
-    nearPoint(line[line.length - 1], cruiseStart) ||
-    nearPoint(line[line.length - 1], cruiseEnd);
-  const joinFor = (point: LonLat): LonLat | null => {
-    let best: LonLat | null = null;
-    let bestDistance = Number.POSITIVE_INFINITY;
-    for (const extension of extensions) {
-      if (extension.length < 2) continue;
-      const end = extension[extension.length - 1];
-      const distance = Math.hypot(point[0] - end[0], point[1] - end[1]);
-      if (distance < bestDistance) {
-        bestDistance = distance;
-        best = end;
-      }
-    }
-    return best;
-  };
-
-  // Hide Natural Earth wherever the OSM cruise or either OSM extension covers it,
-  // including rivers that only run beside an extension.
-  const pieces = clipPolylineAwayFromCover(
-    line,
-    [cruise, ...extensions],
-    Math.max(CRUISE_RIVER_CLEAR_DEG, EXTENSION_RIVER_CLEAR_DEG),
-  );
-  if (!continuation) return pieces;
-
-  const covers = [cruise, ...extensions];
-  const bounds = covers.map(coverBounds);
-  const cut = (point: LonLat) =>
-    nearCover(point[0], point[1], covers, bounds, EXTENSION_RIVER_CLEAR_DEG + CLIP_SAMPLE_DEG);
-
-  return pieces.map((piece) => {
-    const next = piece.slice();
-    if (cut(next[0])) {
-      const join = joinFor(next[0]);
-      if (join && !nearPoint(next[0], join)) next.unshift(join);
-    }
-    if (cut(next[next.length - 1])) {
-      const join = joinFor(next[next.length - 1]);
-      if (join && !nearPoint(next[next.length - 1], join)) next.push(join);
-    }
-    return next;
-  });
-}
-
-function cruiseRiverOverlay(
-  rivers: LonLat[][],
-  extensions: { west: LonLat[]; south: LonLat[] } | undefined,
-): LonLat[][] {
-  if (rivers.length === 0) return [];
-  let cruise = rivers[0];
-  for (const line of rivers) {
-    if (line.length > cruise.length) cruise = line;
-  }
-  const extensionLines = [extensions?.west, extensions?.south].filter(
-    (line): line is LonLat[] => Boolean(line && line.length >= 2),
-  );
-  // The orange cruise route already covers this stretch. Drawing the same
-  // centerline again as a pale river leaves a parallel line beside the route.
-  const overlay: LonLat[][] = [...extensionLines];
-  for (const line of rivers) {
-    if (line === cruise) continue;
-    overlay.push(...clipRiverAwayFromCruise(line, cruise, extensionLines));
-  }
-  return overlay;
-}
 
 function nearestIndex(points: LonLat[], target: LonLat): number {
   let best = 0;
@@ -348,8 +159,10 @@ const RIVER_RADIUS = 1.0025;
 const OUTLINE_WIDTH = 0.9;
 const RIVER_WIDTH = 0.85;
 const OUTLINE_COLOR = 0xe4c9a4;
+const WORLD_OUTLINE_COLOR = 0xf0d7b4;
 const RIVER_COLOR = 0xc9d7e2;
 const OUTLINE_OPACITY = 0.46;
+const WORLD_OUTLINE_OPACITY = 0.64;
 const RIVER_OPACITY = 0.4;
 const FLY_MS = 3000;
 const FLY_ROTATE_SHARE = 0.62;
@@ -469,9 +282,15 @@ export class GlobeEngine {
   private readonly scenicLines: Line2[] = [];
   private worldLines: THREE.Group | null = null;
   private lowDetailLines: THREE.Group | null = null;
+  private worldCountries: CountryCollection | null = null;
+  private worldRiverSource: LonLat[][] = [];
+  private midCountries: CountryCollection | null = null;
   private midRiverSource: LonLat[][] = [];
+  private midRiverAwayFromCruise: LonLat[][] | null = null;
   private midLoading: Promise<void> | null = null;
   private detailLayer: THREE.Group | null = null;
+  private detailBounds: [number, number, number, number] | null = null;
+  private coarseClipped = false;
   private detailReady = false;
   private detailLoading: Promise<void> | null = null;
   private midWanted = false;
@@ -660,6 +479,7 @@ export class GlobeEngine {
     };
     this.framedDirection = frame.direction.clone();
     this.framedDistance = frame.distance;
+    this.canvas.dataset.flyInComplete = "0";
     this.setViewMode("flying");
   }
 
@@ -672,6 +492,7 @@ export class GlobeEngine {
     this.clearTripOverlay();
     this.tripStops = trip?.stops ?? [];
     this.tripRoute = trip?.route ?? [];
+    this.midRiverAwayFromCruise = null;
     this.tripCountries = trip?.countries ?? [];
     if (!trip) {
       this.flyQueued = false;
@@ -817,12 +638,8 @@ export class GlobeEngine {
       }
     }
     this.canvas.dataset.routeWidth = ROUTE_CORE_WIDTH.toFixed(2);
-    const pixelRatio = this.renderer.getPixelRatio();
     for (const line of this.cruiseLines) {
-      const material = line.material as LineMaterial;
-      material.resolution.set(width * pixelRatio, height * pixelRatio);
-      const base = material.userData.baseWidth as number | undefined;
-      if (base) material.linewidth = base * pixelRatio;
+      this.syncMaterialResolution(line.material as LineMaterial);
     }
   }
 
@@ -906,18 +723,29 @@ export class GlobeEngine {
 
     for (const piece of this.scenicPieces) {
       const points = densifyOnSphere(piece, SCENIC_RADIUS);
-      const screen: ScreenPoint[] = [];
-      const visiblePoints: THREE.Vector3[] = [];
+      const runs: { points: THREE.Vector3[]; screen: ScreenPoint[] }[] = [];
+      let runPoints: THREE.Vector3[] = [];
+      let runScreen: ScreenPoint[] = [];
+      const flushRun = () => {
+        if (runPoints.length >= 2) runs.push({ points: runPoints, screen: runScreen });
+        runPoints = [];
+        runScreen = [];
+      };
       for (const point of points) {
         const projected = this.projectScenicPoint(point, width, height);
-        if (!projected) continue;
-        visiblePoints.push(point);
-        screen.push(projected);
+        if (!projected) {
+          flushRun();
+          continue;
+        }
+        runPoints.push(point);
+        runScreen.push(projected);
       }
-      if (visiblePoints.length < 2) continue;
+      flushRun();
       if (this.scenicLines.length > 1200) break;
       // Split in CSS pixels so dash and gap stay the same size at every zoom.
-      for (const dashPoints of splitScreenDashSegments(visiblePoints, screen, SCENIC_DASH_PX, SCENIC_GAP_PX)) {
+      // A behind-camera gap starts a new run instead of bridging distant points.
+      for (const run of runs) {
+      for (const dashPoints of splitScreenDashSegments(run.points, run.screen, SCENIC_DASH_PX, SCENIC_GAP_PX)) {
         if (dashPoints.length < 2) continue;
         // One straight stroke per dash. A multi-point fat line caps every
         // joint, and those caps are what made short dashes read as blobs.
@@ -944,13 +772,10 @@ export class GlobeEngine {
         this.overlays.add(casing);
         this.overlays.add(core);
       }
+      }
     }
-    const pixelRatio = this.renderer.getPixelRatio();
     for (const line of this.scenicLines) {
-      const material = line.material as LineMaterial;
-      material.resolution.set(width * pixelRatio, height * pixelRatio);
-      const base = material.userData.baseWidth as number | undefined;
-      if (base) material.linewidth = base * pixelRatio;
+      this.syncMaterialResolution(line.material as LineMaterial);
     }
   }
 
@@ -980,8 +805,8 @@ export class GlobeEngine {
       gapSize: 0.0009,
       alphaToCoverage: true,
     });
-    material.resolution.set(this.canvas.clientWidth || 1, this.canvas.clientHeight || 1);
     material.userData.baseWidth = linewidth;
+    this.syncMaterialResolution(material);
     this.prepareLineMaterial(material, dashed);
     if (buttCaps) this.prepareButtCaps(material);
     this.lineMaterials.push(material);
@@ -1118,6 +943,8 @@ export class GlobeEngine {
       this.focusOnRoute(this.tripRoute);
       this.rebuildCruiseRoute(true);
       this.rebuildScenicDashes(true);
+      this.canvas.dataset.flyInComplete = "1";
+      this.canvas.dispatchEvent(new Event("fly-in-complete"));
       this.setViewMode("trip");
     }
   }
@@ -1258,20 +1085,20 @@ export class GlobeEngine {
     this.handlers.onMarkers(markers, route, countries);
   }
 
-  private updateRouteStyle(): void {
+  private syncMaterialResolution(material: LineMaterial): void {
+    // LineSegments2 copies the renderer's logical viewport into resolution on
+    // each draw, and linewidth is already in CSS pixels. Scaling either by the
+    // device pixel ratio changes the stroke between zooms.
     const width = this.canvas.clientWidth || 1;
     const height = this.canvas.clientHeight || 1;
-    const pixelRatio = this.renderer.getPixelRatio();
-    for (const material of this.lineMaterials) {
-      material.resolution.set(width * pixelRatio, height * pixelRatio);
-      const base = material.userData.baseWidth as number | undefined;
-      if (base) material.linewidth = base * pixelRatio;
-    }
-    for (const material of this.outlineMaterials) {
-      material.resolution.set(width * pixelRatio, height * pixelRatio);
-      const base = material.userData.baseWidth as number | undefined;
-      if (base) material.linewidth = base * pixelRatio;
-    }
+    material.resolution.set(width, height);
+    const base = material.userData.baseWidth as number | undefined;
+    if (base) material.linewidth = base;
+  }
+
+  private updateRouteStyle(): void {
+    for (const material of this.lineMaterials) this.syncMaterialResolution(material);
+    for (const material of this.outlineMaterials) this.syncMaterialResolution(material);
     this.updateDashSize();
   }
 
@@ -1337,23 +1164,67 @@ export class GlobeEngine {
     this.scene.add(graticule);
   }
 
+  private coverageBounds(): [number, number, number, number] | null {
+    return this.detailWanted && this.detailReady ? this.detailBounds : null;
+  }
+
+  private replaceLinePositions(lines: LineSegments2, positions: number[]): void {
+    const geometry = lines.geometry as LineSegmentsGeometry;
+    geometry.setPositions(positions.length >= 6 ? positions : [0, 0, 0, 0, 0, 0.0001]);
+  }
+
+  private worldOutlinePositions(): number[] {
+    if (!this.worldCountries) return [];
+    return outlinePositionsFromLines(
+      clipLinesOutsideBounds(countryOutlineLines(this.worldCountries), this.coverageBounds()),
+    );
+  }
+
+  private worldRiverPositions(): number[] {
+    return densifyPolylinePositions(
+      clipLinesOutsideBounds(this.worldRiverSource, this.coverageBounds()),
+      RIVER_RADIUS,
+    );
+  }
+
+  private midOutlinePositions(): number[] {
+    if (!this.midCountries) return [];
+    return outlinePositionsFromLines(
+      clipLinesOutsideBounds(countryOutlineLines(this.midCountries), this.coverageBounds()),
+    );
+  }
+
+  private syncCoarseCoverage(): void {
+    const clipped = Boolean(this.coverageBounds());
+    if (clipped === this.coarseClipped && this.worldLines) return;
+    this.coarseClipped = clipped;
+    const worldCountries = this.worldLines?.getObjectByName("globe-world-countries") as LineSegments2 | undefined;
+    const worldRivers = this.worldLines?.getObjectByName("globe-world-rivers") as LineSegments2 | undefined;
+    const midCountries = this.lowDetailLines?.getObjectByName("globe-countries") as LineSegments2 | undefined;
+    if (worldCountries) this.replaceLinePositions(worldCountries, this.worldOutlinePositions());
+    if (worldRivers) this.replaceLinePositions(worldRivers, this.worldRiverPositions());
+    if (midCountries) this.replaceLinePositions(midCountries, this.midOutlinePositions());
+    this.refreshMidRivers();
+    this.canvas.dataset.coarseClipped = clipped ? "1" : "0";
+  }
+
   private addWorldOutlines(collection: CountryCollection, rivers: RiverCollection): void {
+    this.worldCountries = collection;
+    this.worldRiverSource = rivers.lines;
     const layer = new THREE.Group();
     layer.name = "globe-world";
-    const outlineGeometry = buildCountryOutlineGeometry(collection);
     const countries = this.buildFatSegments(
-      segmentPositionsFromGeometry(outlineGeometry),
-      OUTLINE_COLOR,
+      this.worldOutlinePositions(),
+      WORLD_OUTLINE_COLOR,
       OUTLINE_WIDTH,
-      OUTLINE_OPACITY,
+      WORLD_OUTLINE_OPACITY,
       1,
     );
-    outlineGeometry.dispose();
     countries.name = "globe-world-countries";
     layer.add(countries);
     if (rivers.lines.length > 0) {
       const riverLines = this.buildFatSegments(
-        densifyPolylinePositions(rivers.lines, RIVER_RADIUS),
+        this.worldRiverPositions(),
         RIVER_COLOR,
         RIVER_WIDTH,
         RIVER_OPACITY,
@@ -1368,20 +1239,20 @@ export class GlobeEngine {
   }
 
   private addCountryOutlines(collection: CountryCollection, rivers: RiverCollection): void {
+    this.midCountries = collection;
     const layer = new THREE.Group();
     layer.name = "globe-mid";
-    const outlineGeometry = buildCountryOutlineGeometry(collection);
     const countries = this.buildFatSegments(
-      segmentPositionsFromGeometry(outlineGeometry),
+      this.midOutlinePositions(),
       OUTLINE_COLOR,
       OUTLINE_WIDTH,
       OUTLINE_OPACITY,
       1,
     );
-    outlineGeometry.dispose();
     countries.name = "globe-countries";
     layer.add(countries);
     this.midRiverSource = rivers.lines;
+    this.midRiverAwayFromCruise = null;
     this.lowDetailLines = layer;
     this.lowDetailLines.visible = false;
     this.scene.add(layer);
@@ -1402,21 +1273,10 @@ export class GlobeEngine {
       material?.dispose();
     }
     if (this.midRiverSource.length === 0) return;
-    const routeBounds = this.tripRoute.length >= 2 ? coverBounds(this.tripRoute) : null;
-    const clipped =
-      this.tripRoute.length >= 2 && routeBounds
-        ? this.midRiverSource.flatMap((line) => {
-            const bounds = coverBounds(line);
-            const overlaps =
-              bounds[0] <= routeBounds[2] + CRUISE_RIVER_CLEAR_DEG &&
-              bounds[2] >= routeBounds[0] - CRUISE_RIVER_CLEAR_DEG &&
-              bounds[1] <= routeBounds[3] + CRUISE_RIVER_CLEAR_DEG &&
-              bounds[3] >= routeBounds[1] - CRUISE_RIVER_CLEAR_DEG;
-            return overlaps
-              ? clipPolylineAwayFromCover(line, [this.tripRoute], CRUISE_RIVER_CLEAR_DEG)
-              : [line];
-          })
-        : this.midRiverSource;
+    if (!this.midRiverAwayFromCruise) {
+      this.midRiverAwayFromCruise = midRiverLines(this.midRiverSource, this.tripRoute, null);
+    }
+    const clipped = clipLinesOutsideBounds(this.midRiverAwayFromCruise, this.coverageBounds());
     if (clipped.length === 0) return;
     const riverLines = this.buildFatSegments(
       densifyPolylinePositions(clipped, RIVER_RADIUS),
@@ -1476,10 +1336,10 @@ export class GlobeEngine {
       depthWrite: false,
       alphaToCoverage: true,
     });
-    material.resolution.set(this.canvas.clientWidth || 1, this.canvas.clientHeight || 1);
     material.userData.baseWidth = linewidth;
     material.userData.baseColor = color;
     material.userData.baseOpacity = opacity;
+    this.syncMaterialResolution(material);
     this.prepareLineMaterial(material, false);
     this.outlineMaterials.push(material);
     const lines = new LineSegments2(geometry, material);
@@ -1513,9 +1373,10 @@ export class GlobeEngine {
     }
     if (this.midWanted) void this.ensureMidLayer();
     if (this.detailWanted) void this.ensureDetailLayer();
-    // The coarse global wireframe stays on at every zoom. Detail layers only add
-    // lines on top, so zooming back out cannot leave the globe blank.
+    // The coarse global wireframe stays on at every zoom. Inside the detail tile
+    // those coarse and mid lines are clipped away so only one border set shows.
     if (this.worldLines) this.worldLines.visible = true;
+    this.syncCoarseCoverage();
     this.stepLodFade();
     if (this.lowDetailLines) this.lowDetailLines.visible = this.midFade > 0.01;
     if (this.detailLayer) this.detailLayer.visible = this.detailFade > 0.01;
@@ -1631,10 +1492,8 @@ export class GlobeEngine {
       if (this.disposed) return;
       const layer = new THREE.Group();
       layer.name = "globe-detail";
-      const cover = danubeCoverLines(tile.rivers, tile.riverExtensions);
-      const outlineLines = [...tile.coastlines, ...tile.borders].flatMap((line) =>
-        clipPolylineAwayFromCover(line, cover, BORDER_COVER_CLEAR_DEG),
-      );
+      this.detailBounds = tile.bbox;
+      const outlineLines = detailOutlineLines(tile);
       const borders = this.buildFatSegments(
         densifyPolylinePositions(outlineLines, OUTLINE_RADIUS),
         OUTLINE_COLOR,
@@ -1657,6 +1516,8 @@ export class GlobeEngine {
       this.detailLayer = layer;
       this.scene.add(layer);
       this.detailReady = true;
+      this.coarseClipped = false;
+      this.syncCoarseCoverage();
     } catch {
       this.detailLoading = null;
     }

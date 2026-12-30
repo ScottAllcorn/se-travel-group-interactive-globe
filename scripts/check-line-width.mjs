@@ -190,14 +190,14 @@ for (const [name, sample] of [
   if (!(sample.outlineWidth >= 0.75 && sample.outlineWidth <= 1)) {
     fail(`${name}: outline width dataset was ${sample.outlineWidth}`);
   }
-  if (!(sample.cssPx >= 0.45 && sample.cssPx <= 1.6)) {
+  if (!(sample.cssPx >= 0.6 && sample.cssPx <= 1.25)) {
     fail(`${name}: rendered line width was ${sample.cssPx.toFixed(2)} CSS px`);
   }
 }
-if (Math.abs(world.cssPx - trip.cssPx) > 0.55) {
+if (Math.abs(world.cssPx - trip.cssPx) > 0.35) {
   fail(`line width changed from world ${world.cssPx.toFixed(2)} to trip ${trip.cssPx.toFixed(2)} CSS px`);
 }
-if (Math.abs(trip.cssPx - close.cssPx) > 0.55) {
+if (Math.abs(trip.cssPx - close.cssPx) > 0.35) {
   fail(`line width changed from trip ${trip.cssPx.toFixed(2)} to close ${close.cssPx.toFixed(2)} CSS px`);
 }
 if (world.lod !== "110m") fail(`world view used ${world.lod} outlines`);
