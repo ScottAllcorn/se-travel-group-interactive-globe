@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { GlobeCanvas } from "./components/GlobeCanvas";
-import type { ProjectedMarker, TripOverlay } from "./globe/GlobeEngine";
+import type { ProjectedMarker, ScreenPoint, TripOverlay } from "./globe/GlobeEngine";
 
 type SourceLink = { name: string; url: string };
 
 type StopAbout = {
   population?: string;
-  industries?: string;
+  industries?: string | string[];
+  industrySource?: string;
   facts?: string[];
   sources?: SourceLink[];
 };
@@ -52,91 +53,202 @@ type LabelLayout = {
   pinY: number;
   labelX: number;
   labelY: number;
+  leaderX: number;
+  leaderY: number;
   visible: boolean;
   showLabels: boolean;
 };
 
+type Rect = { x: number; y: number; w: number; h: number };
+
+function industryItems(industries: string | string[] | undefined): string[] {
+  if (!industries) return [];
+  return Array.isArray(industries) ? industries : [industries];
+}
+
+function clamp(value: number, min: number, max: number) {
+  return Math.min(Math.max(value, min), Math.max(min, max));
+}
+
+function rectsOverlap(a: Rect, b: Rect, pad = 0): boolean {
+  return !(
+    a.x + a.w + pad <= b.x ||
+    b.x + b.w + pad <= a.x ||
+    a.y + a.h + pad <= b.y ||
+    b.y + b.h + pad <= a.y
+  );
+}
+
+function overlapArea(a: Rect, b: Rect): number {
+  const x = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
+  const y = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  return x * y;
+}
+
+function segmentsIntersect(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+  dx: number,
+  dy: number,
+): boolean {
+  const det = (bx - ax) * (dy - cy) - (by - ay) * (dx - cx);
+  if (Math.abs(det) < 1e-6) return false;
+  const t = ((cx - ax) * (dy - cy) - (cy - ay) * (dx - cx)) / det;
+  const u = ((cx - ax) * (by - ay) - (cy - ay) * (bx - ax)) / det;
+  return t > 0.02 && t < 0.98 && u > 0.02 && u < 0.98;
+}
+
+function lineHitsRect(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  rect: Rect,
+): boolean {
+  const edges: [number, number, number, number][] = [
+    [rect.x, rect.y, rect.x + rect.w, rect.y],
+    [rect.x + rect.w, rect.y, rect.x + rect.w, rect.y + rect.h],
+    [rect.x + rect.w, rect.y + rect.h, rect.x, rect.y + rect.h],
+    [rect.x, rect.y + rect.h, rect.x, rect.y],
+  ];
+  return edges.some(([ax, ay, bx, by]) =>
+    segmentsIntersect(x1, y1, x2, y2, ax, ay, bx, by),
+  );
+}
+
+function nearestOnRect(px: number, py: number, rect: Rect): ScreenPoint {
+  return {
+    x: clamp(px, rect.x, rect.x + rect.w),
+    y: clamp(py, rect.y, rect.y + rect.h),
+  };
+}
+
+function leaderCrossesRoute(
+  pinX: number,
+  pinY: number,
+  endX: number,
+  endY: number,
+  route: ScreenPoint[],
+): boolean {
+  for (let i = 0; i < route.length - 1; i += 1) {
+    const a = route[i];
+    const b = route[i + 1];
+    if (!segmentsIntersect(pinX, pinY, endX, endY, a.x, a.y, b.x, b.y)) continue;
+    const midX = (a.x + b.x) / 2;
+    const midY = (a.y + b.y) / 2;
+    const distPin = Math.hypot(midX - pinX, midY - pinY);
+    if (distPin < 16) continue;
+    return true;
+  }
+  return false;
+}
+
 function layoutLabels(
   markers: ProjectedMarker[],
+  route: ScreenPoint[],
   stageWidth: number,
   stageHeight: number,
 ): Map<string, LabelLayout> {
   const compact = stageWidth < 760;
-  const labelWidth = compact ? 136 : 168;
-  const labelHeight = compact ? 26 : 28;
+  const labelWidth = compact ? 128 : 164;
+  const labelHeight = compact ? 28 : 28;
   const placed: LabelLayout[] = [];
   const visibleMarkers = markers
     .filter((marker) => marker.visible)
     .slice()
-    .sort((a, b) => a.x - b.x);
-
-  const clamp = (value: number, min: number, max: number) =>
-    Math.min(Math.max(value, min), Math.max(min, max));
+    .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.x - b.x);
 
   visibleMarkers.forEach((marker, index) => {
     const preferAbove = index % 2 === 0;
+    const flagHeight = 34;
+    const aboveY = marker.y - flagHeight - labelHeight - 8;
+    const belowY = marker.y + 10;
     let labelX = marker.x - labelWidth / 2;
-    let labelY = preferAbove ? marker.y - labelHeight - 18 : marker.y + 16;
+    let labelY = preferAbove ? aboveY : belowY;
 
     if (marker.showLabels) {
+      const side = preferAbove ? -1 : 1;
       const candidates = [
-        { x: marker.x - labelWidth / 2, y: marker.y - labelHeight - 18 },
-        { x: marker.x - labelWidth / 2, y: marker.y + 16 },
-        { x: marker.x + 14, y: marker.y - labelHeight - 10 },
-        { x: marker.x - labelWidth - 14, y: marker.y - labelHeight - 10 },
-        { x: marker.x + 14, y: marker.y + 12 },
-        { x: marker.x - labelWidth - 14, y: marker.y + 12 },
-        { x: marker.x - labelWidth / 2, y: marker.y - labelHeight - 46 },
-        { x: marker.x - labelWidth / 2, y: marker.y + 44 },
+        { x: marker.x - labelWidth / 2, y: preferAbove ? aboveY : belowY },
+        { x: marker.x - labelWidth / 2, y: preferAbove ? belowY : aboveY },
+        { x: marker.x + 16, y: marker.y - labelHeight / 2 + side * 18 },
+        { x: marker.x - labelWidth - 16, y: marker.y - labelHeight / 2 + side * 18 },
+        { x: marker.x - labelWidth / 2, y: preferAbove ? aboveY - 28 : belowY + 28 },
+        { x: marker.x + 18, y: preferAbove ? aboveY - 8 : belowY + 8 },
+        { x: marker.x - labelWidth - 18, y: preferAbove ? aboveY - 8 : belowY + 8 },
+        { x: marker.x - labelWidth / 2, y: preferAbove ? aboveY - 52 : belowY + 52 },
+        { x: marker.x + 22, y: preferAbove ? belowY : aboveY },
+        { x: marker.x - labelWidth - 22, y: preferAbove ? belowY : aboveY },
       ];
-      if (!preferAbove) {
-        candidates.unshift(candidates.splice(1, 1)[0]);
-      }
-      const extraCandidates = [
-        { x: marker.x + 18, y: marker.y - labelHeight - 36 },
-        { x: marker.x - labelWidth - 18, y: marker.y - labelHeight - 36 },
-        { x: marker.x + 18, y: marker.y + 34 },
-        { x: marker.x - labelWidth - 18, y: marker.y + 34 },
-        { x: marker.x - labelWidth / 2, y: marker.y - labelHeight - 68 },
-        { x: marker.x - labelWidth / 2, y: marker.y + 66 },
-      ];
-      const allCandidates = [...candidates, ...extraCandidates];
-      const penalty = (x: number, y: number) => {
+
+      const scoreCandidate = (x: number, y: number) => {
+        const rect = { x, y, w: labelWidth, h: labelHeight };
+        const anchor = nearestOnRect(marker.x, marker.y, rect);
         let score = 0;
+        if (preferAbove && y + labelHeight > marker.y - 4) score += 80;
+        if (!preferAbove && y < marker.y + 4) score += 80;
         for (const other of placed) {
           if (!other.showLabels) continue;
-          const overlapX = Math.max(
-            0,
-            labelWidth - 10 - Math.abs(other.labelX - x),
-          );
-          const overlapY = Math.max(
-            0,
-            labelHeight + 4 - Math.abs(other.labelY - y),
-          );
-          score += overlapX * overlapY;
+          const otherRect = {
+            x: other.labelX,
+            y: other.labelY,
+            w: labelWidth,
+            h: labelHeight,
+          };
+          score += overlapArea(rect, otherRect) * 4;
+          if (
+            segmentsIntersect(
+              marker.x,
+              marker.y,
+              anchor.x,
+              anchor.y,
+              other.pinX,
+              other.pinY,
+              other.leaderX,
+              other.leaderY,
+            )
+          ) {
+            score += 220;
+          }
+          if (lineHitsRect(marker.x, marker.y, anchor.x, anchor.y, otherRect)) {
+            score += 260;
+          }
+          if (
+            lineHitsRect(other.pinX, other.pinY, other.leaderX, other.leaderY, rect)
+          ) {
+            score += 260;
+          }
         }
         for (const other of visibleMarkers) {
           if (other.id === marker.id) continue;
-          if (
-            other.x >= x - 4 &&
-            other.x <= x + labelWidth + 4 &&
-            other.y >= y - 4 &&
-            other.y <= y + labelHeight + 4
-          ) {
-            score += 400;
-          }
+          const pinRect = { x: other.x - 10, y: other.y - 10, w: 20, h: 20 };
+          if (rectsOverlap(rect, pinRect, 2)) score += 400;
         }
+        if (leaderCrossesRoute(marker.x, marker.y, anchor.x, anchor.y, route)) {
+          score += 180;
+        }
+        const overflow =
+          Math.max(0, 8 - x) +
+          Math.max(0, x + labelWidth - (stageWidth - 8)) +
+          Math.max(0, 8 - y) +
+          Math.max(0, y + labelHeight - (stageHeight - 8));
+        score += overflow * 12;
         return score;
       };
+
       let best = {
-        x: clamp(allCandidates[0].x, 8, stageWidth - labelWidth - 8),
-        y: clamp(allCandidates[0].y, 8, stageHeight - labelHeight - 8),
+        x: clamp(candidates[0].x, 8, stageWidth - labelWidth - 8),
+        y: clamp(candidates[0].y, 8, stageHeight - labelHeight - 8),
         score: Number.POSITIVE_INFINITY,
       };
-      for (const candidate of allCandidates) {
+      for (const candidate of candidates) {
         const x = clamp(candidate.x, 8, stageWidth - labelWidth - 8);
         const y = clamp(candidate.y, 8, stageHeight - labelHeight - 8);
-        const score = penalty(x, y);
+        const score = scoreCandidate(x, y);
         if (score < best.score) best = { x, y, score };
         if (score === 0) break;
       }
@@ -147,12 +259,16 @@ function layoutLabels(
       labelY = clamp(labelY, 8, stageHeight - labelHeight - 8);
     }
 
+    const rect = { x: labelX, y: labelY, w: labelWidth, h: labelHeight };
+    const anchor = nearestOnRect(marker.x, marker.y, rect);
     placed.push({
       id: marker.id,
       pinX: marker.x,
       pinY: marker.y,
       labelX,
       labelY,
+      leaderX: anchor.x,
+      leaderY: anchor.y,
       visible: true,
       showLabels: marker.showLabels,
     });
@@ -174,6 +290,7 @@ export function App({
   const [resetToken, setResetToken] = useState(0);
   const [trips, setTrips] = useState<TripRecord[]>([]);
   const [markers, setMarkers] = useState<ProjectedMarker[]>([]);
+  const [routeScreen, setRouteScreen] = useState<ScreenPoint[]>([]);
   const [openStopId, setOpenStopId] = useState<string | null>(null);
   const [stageSize, setStageSize] = useState({ width: 1440, height: 900 });
 
@@ -186,8 +303,9 @@ export function App({
     setError(message);
   }, []);
 
-  const handleMarkers = useCallback((next: ProjectedMarker[]) => {
+  const handleMarkers = useCallback((next: ProjectedMarker[], route: ScreenPoint[]) => {
     setMarkers(next);
+    setRouteScreen(route);
   }, []);
 
   useEffect(() => {
@@ -212,10 +330,12 @@ export function App({
     return {
       route: trip.route,
       segments: trip.segments,
-      stops: trip.stops.map((stop) => ({
+      stops: trip.stops.map((stop, index) => ({
         id: stop.id,
         lon: stop.lon,
         lat: stop.lat,
+        kind: stop.kind,
+        sortOrder: index + 1,
       })),
     };
   }, [trip]);
@@ -237,11 +357,12 @@ export function App({
   }, []);
 
   const laidOutMarkers = useMemo(
-    () => layoutLabels(markers, stageSize.width, stageSize.height),
-    [markers, stageSize],
+    () => layoutLabels(markers, routeScreen, stageSize.width, stageSize.height),
+    [markers, routeScreen, stageSize],
   );
 
   const sampleLoaded = trips.some((entry) => entry.isSample);
+  const openIndustries = industryItems(openStop?.about.industries);
 
   return (
     <div className="app-shell">
@@ -264,9 +385,9 @@ export function App({
                   key={`leader-${stop.id}`}
                   x1={marker.pinX}
                   y1={marker.pinY}
-                  x2={marker.labelX + 10}
-                  y2={marker.labelY + 14}
-                  stroke={stop.kind === "scenic" ? "#ffd27a" : "#f3a84f"}
+                  x2={marker.leaderX}
+                  y2={marker.leaderY}
+                  stroke={stop.kind === "scenic" ? "#fff4d2" : "#f3a84f"}
                   strokeWidth="1"
                 />
               );
@@ -287,7 +408,8 @@ export function App({
                   data-lat={stop.lat}
                   onClick={() => setOpenStopId(stop.id)}
                 >
-                  <span className="flag-pin" aria-hidden="true" />
+                  <span className="flag-pole" aria-hidden="true" />
+                  <span className="flag-cloth" aria-hidden="true" />
                 </button>
                 {marker.showLabels ? (
                   <button
@@ -379,62 +501,71 @@ export function App({
             aria-labelledby="stop-sheet-title"
             onClick={(event) => event.stopPropagation()}
           >
-            <button
-              type="button"
-              className="stop-sheet-close"
-              onClick={() => setOpenStopId(null)}
-            >
-              Close
-            </button>
-            <p className="stop-sheet-kicker">
-              {openStop.daysLabel}
-              {openStop.country ? ` · ${openStop.country}` : ""}
-            </p>
-            <h2 id="stop-sheet-title">
-              {openStop.name}
-              {openStop.country ? `, ${openStop.country}` : ""}
-            </h2>
-            <section>
-              <h3>Itinerary</h3>
-              {openStop.itinerary.map((entry) => (
-                <div key={`${openStop.id}-${entry.day}-${entry.heading}`} className="itinerary-day">
-                  <h4>{entry.heading}</h4>
-                  <p>{entry.text}</p>
-                </div>
-              ))}
-            </section>
-            <section>
-              <h3>About The Area</h3>
-              {openStop.about.population ? <p>{openStop.about.population}</p> : null}
-              {openStop.kind === "port" && openStop.about.industries ? (
-                <>
-                  <h4>Major Industries</h4>
-                  <p>{openStop.about.industries}</p>
-                </>
-              ) : openStop.about.industries ? (
-                <p>{openStop.about.industries}</p>
-              ) : null}
-              {openStop.about.facts?.length ? (
-                <ul>
-                  {openStop.about.facts.map((fact) => (
-                    <li key={fact}>{fact}</li>
-                  ))}
-                </ul>
-              ) : null}
-            </section>
-            {openStop.about.sources?.length ? (
-              <p className="stop-sources">
-                Sources:{" "}
-                {openStop.about.sources.map((source, index) => (
-                  <span key={source.url}>
-                    {index > 0 ? " · " : ""}
-                    <a href={source.url} target="_blank" rel="noreferrer">
-                      {source.name}
-                    </a>
-                  </span>
-                ))}
+            <header className="stop-sheet-header">
+              <button
+                type="button"
+                className="stop-sheet-close"
+                onClick={() => setOpenStopId(null)}
+              >
+                Close
+              </button>
+              <p className="stop-sheet-kicker">
+                {openStop.daysLabel}
+                {openStop.country ? ` · ${openStop.country}` : ""}
               </p>
-            ) : null}
+              <h2 id="stop-sheet-title">
+                {openStop.name}
+                {openStop.country ? `, ${openStop.country}` : ""}
+              </h2>
+            </header>
+            <div className="stop-sheet-body">
+              <section>
+                <h3>About The Area</h3>
+                {openStop.about.population ? <p>{openStop.about.population}</p> : null}
+                {openIndustries.length ? (
+                  <>
+                    {openStop.kind === "port" ? <h4>Major Industries</h4> : null}
+                    <ul className="industry-list">
+                      {openIndustries.map((item) => (
+                        <li key={item}>{item}</li>
+                      ))}
+                    </ul>
+                    {openStop.about.industrySource ? (
+                      <p className="industry-source">{openStop.about.industrySource}</p>
+                    ) : null}
+                  </>
+                ) : null}
+                {openStop.about.facts?.length ? (
+                  <ul>
+                    {openStop.about.facts.map((fact) => (
+                      <li key={fact}>{fact}</li>
+                    ))}
+                  </ul>
+                ) : null}
+              </section>
+              <section>
+                <h3>Itinerary</h3>
+                {openStop.itinerary.map((entry) => (
+                  <div key={`${openStop.id}-${entry.day}-${entry.heading}`} className="itinerary-day">
+                    <h4>{entry.heading}</h4>
+                    <p>{entry.text}</p>
+                  </div>
+                ))}
+              </section>
+              {openStop.about.sources?.length ? (
+                <p className="stop-sources">
+                  Sources:{" "}
+                  {openStop.about.sources.map((source, index) => (
+                    <span key={source.url}>
+                      {index > 0 ? " · " : ""}
+                      <a href={source.url} target="_blank" rel="noreferrer">
+                        {source.name}
+                      </a>
+                    </span>
+                  ))}
+                </p>
+              ) : null}
+            </div>
           </article>
         </div>
       ) : null}

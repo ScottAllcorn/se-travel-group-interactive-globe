@@ -32,7 +32,7 @@ After a code deploy, refresh the sample trip already stored in D1 with the same 
 npx wrangler d1 execute se-travel-group-globe --remote --file sql/seed-sample-danube.sql
 ```
 
-Local updates use `--local` instead of `--remote`. Re-running the file deletes the existing sample rows and inserts the current sample trip, including the port Major Industries text.
+Local updates use `--local` instead of `--remote`. Re-running the file deletes the existing sample rows and inserts the current sample trip, including the port Major Industries bullets.
 
 ## Remove sample data
 

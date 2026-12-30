@@ -96,6 +96,7 @@ export async function listTrips(
         daysLabel: stop.days_label,
         lon: stop.lon,
         lat: stop.lat,
+        sortOrder: stop.sort_order,
         itinerary: parseJson(stop.itinerary_json, []),
         about: parseJson(stop.about_json, {}),
       })),

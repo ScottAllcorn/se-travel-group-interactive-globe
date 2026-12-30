@@ -233,7 +233,11 @@ export default {
       return handleSampleData(db, request);
     }
 
-    if (pathname === "/geo/countries-50m.geojson" && request.method === "GET") {
+    if (
+      (pathname === "/geo/countries-50m.geojson" ||
+        pathname === "/geo/danube-region-10m.json") &&
+      request.method === "GET"
+    ) {
       const asset = await serveAsset(env, request);
       const headers = noStore(asset.headers);
       headers.set("content-type", "application/geo+json; charset=utf-8");

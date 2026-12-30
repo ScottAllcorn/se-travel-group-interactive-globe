@@ -11,6 +11,10 @@ export function viteStaticCopy() {
         path.resolve("data/countries-50m.geojson"),
         path.join(destDir, "countries-50m.geojson"),
       );
+      await copyFile(
+        path.resolve("data/danube-region-10m.json"),
+        path.join(destDir, "danube-region-10m.json"),
+      );
     },
   };
 }

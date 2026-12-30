@@ -3,48 +3,77 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { Line2 } from "three/examples/jsm/lines/Line2.js";
 import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
+import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
+import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import {
   buildCountryOutlineGeometry,
   buildGraticuleGeometry,
+  densifyPolylinePositions,
   GLOBE_RADIUS,
   lonLatToVector3,
+  segmentPositionsFromGeometry,
   type CountryCollection,
+  type DetailTile,
 } from "./geo";
 
-function samePoint(a: LonLat, b: LonLat): boolean {
-  return Math.abs(a[0] - b[0]) < 1e-5 && Math.abs(a[1] - b[1]) < 1e-5;
+function catmullRom(p0: number, p1: number, p2: number, p3: number, t: number): number {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return 0.5 * (
+    2 * p1 +
+    (-p0 + p2) * t +
+    (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
+    (-p0 + 3 * p1 - 3 * p2 + p3) * t3
+  );
 }
 
-function splitRouteAroundScenic(
-  route: LonLat[],
-  scenic: { coordinates: LonLat[] }[],
-): LonLat[][] {
-  if (route.length < 2) return [];
-  const scenicKeys = new Set<string>();
-  for (const segment of scenic) {
-    for (let i = 0; i < segment.coordinates.length - 1; i += 1) {
-      const a = segment.coordinates[i];
-      const b = segment.coordinates[i + 1];
-      scenicKeys.add(`${a[0]},${a[1]}|${b[0]},${b[1]}`);
+function smoothRoute(coordinates: LonLat[], samplesPerSegment = 4): LonLat[] {
+  if (coordinates.length < 2) return coordinates.slice();
+  const smoothed: LonLat[] = [coordinates[0]];
+  for (let i = 0; i < coordinates.length - 1; i += 1) {
+    const p0 = coordinates[Math.max(0, i - 1)];
+    const p1 = coordinates[i];
+    const p2 = coordinates[i + 1];
+    const p3 = coordinates[Math.min(coordinates.length - 1, i + 2)];
+    for (let sample = 1; sample <= samplesPerSegment; sample += 1) {
+      const t = sample / samplesPerSegment;
+      smoothed.push([
+        catmullRom(p0[0], p1[0], p2[0], p3[0], t),
+        catmullRom(p0[1], p1[1], p2[1], p3[1], t),
+      ]);
     }
   }
+  return smoothed;
+}
 
-  const pieces: LonLat[][] = [];
-  let current: LonLat[] = [route[0]];
-  for (let i = 0; i < route.length - 1; i += 1) {
-    const a = route[i];
-    const b = route[i + 1];
-    const scenicEdge = scenicKeys.has(`${a[0]},${a[1]}|${b[0]},${b[1]}`);
-    if (scenicEdge) {
-      if (current.length >= 2) pieces.push(current);
-      current = [b];
-      continue;
+function nearestIndex(points: LonLat[], target: LonLat): number {
+  let best = 0;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < points.length; i += 1) {
+    const dLon = points[i][0] - target[0];
+    const dLat = points[i][1] - target[1];
+    const distance = dLon * dLon + dLat * dLat;
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = i;
     }
-    if (!samePoint(current[current.length - 1], a)) current.push(a);
-    current.push(b);
   }
-  if (current.length >= 2) pieces.push(current);
-  return pieces;
+  return best;
+}
+
+function sliceSmoothedRoute(
+  smoothed: LonLat[],
+  start: LonLat,
+  end: LonLat,
+): LonLat[] {
+  let from = nearestIndex(smoothed, start);
+  let to = nearestIndex(smoothed, end);
+  if (from > to) {
+    const swap = from;
+    from = to;
+    to = swap;
+  }
+  return smoothed.slice(from, to + 1);
 }
 
 function densifyOnSphere(
@@ -60,7 +89,7 @@ function densifyOnSphere(
     lonLatToVector3(lonA, latA, radius, scratchA);
     lonLatToVector3(lonB, latB, radius, scratchB);
     const angle = scratchA.angleTo(scratchB);
-    const steps = Math.max(1, Math.ceil(angle / 0.008));
+    const steps = Math.max(1, Math.ceil(angle / 0.004));
     for (let step = 0; step < steps; step += 1) {
       const t = step / steps;
       points.push(scratchA.clone().lerp(scratchB, t).normalize().multiplyScalar(radius));
@@ -74,18 +103,30 @@ function densifyOnSphere(
 }
 
 const VIEW_DIRECTION = new THREE.Vector3(1.18, 0.52, 4.92).normalize();
-const MIN_DISTANCE = 1.14;
+const MIN_DISTANCE = 1.045;
 const MAX_DISTANCE = 7.4;
 const FRAME_MARGIN = 1.34;
-const ROUTE_RADIUS = 1.006;
-const SCENIC_RADIUS = 1.009;
+const ROUTE_RADIUS = 1.0025;
+const SCENIC_RADIUS = 1.0028;
+const MARKER_RADIUS = GLOBE_RADIUS;
+const ROUTE_CORE_WIDTH = 2.6;
+const ROUTE_GLOW_WIDTH = 3.4;
+const SCENIC_CORE_WIDTH = 4.4;
+const SCENIC_GLOW_WIDTH = 5.4;
+const SCENIC_DASH_PX = 9;
+const SCENIC_GAP_PX = 7;
+const DETAIL_DISTANCE = 2.05;
+const OUTLINE_RADIUS = 1.0032;
+const RIVER_RADIUS = 1.002;
+const OUTLINE_WIDTH = 1.25;
+const RIVER_WIDTH = 1.45;
 
 export type LonLat = [number, number];
 
 export type TripOverlay = {
   route: LonLat[];
   segments: { style: string; coordinates: LonLat[] }[];
-  stops: { id: string; lon: number; lat: number }[];
+  stops: { id: string; lon: number; lat: number; kind?: string; sortOrder?: number }[];
 };
 
 export type ProjectedMarker = {
@@ -94,12 +135,19 @@ export type ProjectedMarker = {
   y: number;
   visible: boolean;
   showLabels: boolean;
+  kind?: string;
+  sortOrder?: number;
+};
+
+export type ScreenPoint = {
+  x: number;
+  y: number;
 };
 
 export type GlobeEngineHandlers = {
   onReady?: () => void;
   onError?: (message: string) => void;
-  onMarkers?: (markers: ProjectedMarker[]) => void;
+  onMarkers?: (markers: ProjectedMarker[], route: ScreenPoint[]) => void;
 };
 
 export class GlobeEngine {
@@ -116,11 +164,20 @@ export class GlobeEngine {
   private disposed = false;
   private autoRotate = false;
   private fittedDistance = 5;
-  private tripStops: { id: string; lon: number; lat: number }[] = [];
+  private tripStops: { id: string; lon: number; lat: number; kind?: string; sortOrder?: number }[] = [];
   private tripRoute: LonLat[] = [];
   private framedDirection: THREE.Vector3 | null = null;
   private framedDistance = 0;
   private readonly lineMaterials: LineMaterial[] = [];
+  private readonly dashedMaterials: LineMaterial[] = [];
+  private readonly outlineMaterials: LineMaterial[] = [];
+  private dashClock = 0;
+  private lowDetailLines: LineSegments2 | null = null;
+  private detailLayer: THREE.Group | null = null;
+  private detailReady = false;
+  private detailLoading: Promise<void> | null = null;
+  private graticule: THREE.LineSegments | null = null;
+  readonly imageryLayer = new THREE.Group();
   private readonly projected = new THREE.Vector3();
   private readonly world = new THREE.Vector3();
 
@@ -148,7 +205,7 @@ export class GlobeEngine {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x080808);
 
-    this.camera = new THREE.PerspectiveCamera(36, 1, 0.05, 40);
+    this.camera = new THREE.PerspectiveCamera(36, 1, 0.01, 40);
 
     this.controls = new OrbitControls(this.camera, this.canvas);
     this.controls.enableDamping = true;
@@ -165,6 +222,11 @@ export class GlobeEngine {
 
     this.overlays.name = "phase-overlays";
     this.scene.add(this.overlays);
+
+    // Empty slot for a later satellite or imagery layer. Wireframe stays the
+    // current surface; imagery can be parented here without changing outlines.
+    this.imageryLayer.name = "imagery-layer";
+    this.scene.add(this.imageryLayer);
 
     this.buildGlobeBody();
     this.resize();
@@ -227,18 +289,31 @@ export class GlobeEngine {
       return;
     }
 
+    const smoothed = trip.route.length >= 2 ? smoothRoute(trip.route) : [];
+    if (smoothed.length >= 2) {
+      this.addRouteStroke(
+        smoothed,
+        0xf3a84f,
+        ROUTE_RADIUS,
+        false,
+        ROUTE_CORE_WIDTH,
+        ROUTE_GLOW_WIDTH,
+      );
+    }
+
     const scenic = trip.segments.filter(
       (segment) => segment.style === "scenic" && segment.coordinates.length >= 2,
     );
-    const cruisePieces = splitRouteAroundScenic(trip.route, scenic);
-    for (const piece of cruisePieces) {
-      if (piece.length >= 2) {
-        this.addRouteStroke(piece, 0xf3a84f, ROUTE_RADIUS, false, 7.5, 16);
-      }
-    }
-
     for (const segment of scenic) {
-      this.addRouteStroke(segment.coordinates, 0xffd27a, SCENIC_RADIUS, true, 6.5, 14);
+      const start = segment.coordinates[0];
+      const end = segment.coordinates[segment.coordinates.length - 1];
+      const piece =
+        smoothed.length >= 2
+          ? sliceSmoothedRoute(smoothed, start, end)
+          : smoothRoute(segment.coordinates);
+      if (piece.length >= 2) {
+        this.addScenicStroke(piece);
+      }
     }
 
     if (trip.route.length >= 2) {
@@ -261,6 +336,7 @@ export class GlobeEngine {
       }
     }
     this.lineMaterials.length = 0;
+    this.dashedMaterials.length = 0;
   }
 
   private addRouteStroke(
@@ -272,10 +348,19 @@ export class GlobeEngine {
     glowWidth: number,
   ): void {
     this.overlays.add(
-      this.buildFatLine(coordinates, color, radius, dashed, glowWidth, 0.28, dashed ? 5 : 4),
+      this.buildFatLine(coordinates, color, radius, dashed, glowWidth, 0.16, 4),
     );
     this.overlays.add(
-      this.buildFatLine(coordinates, color, radius, dashed, coreWidth, 0.98, dashed ? 7 : 6),
+      this.buildFatLine(coordinates, color, radius, dashed, coreWidth, 0.98, 6),
+    );
+  }
+
+  private addScenicStroke(coordinates: LonLat[]): void {
+    this.overlays.add(
+      this.buildFatLine(coordinates, 0xfff4d2, SCENIC_RADIUS, true, SCENIC_GLOW_WIDTH, 0.38, 7),
+    );
+    this.overlays.add(
+      this.buildFatLine(coordinates, 0xffffff, SCENIC_RADIUS, true, SCENIC_CORE_WIDTH, 1, 8),
     );
   }
 
@@ -299,12 +384,13 @@ export class GlobeEngine {
       depthWrite: false,
       dashed,
       dashScale: 1,
-      dashSize: 0.045,
-      gapSize: 0.028,
+      dashSize: 0.0012,
+      gapSize: 0.0009,
     });
     material.resolution.set(this.canvas.clientWidth || 1, this.canvas.clientHeight || 1);
     material.userData.baseWidth = linewidth;
     this.lineMaterials.push(material);
+    if (dashed) this.dashedMaterials.push(material);
     const line = new Line2(geometry, material);
     line.computeLineDistances();
     line.renderOrder = renderOrder;
@@ -312,8 +398,12 @@ export class GlobeEngine {
   }
 
   private focusOnRoute(coordinates: LonLat[]): void {
+    const points: LonLat[] = coordinates.slice();
+    for (const stop of this.tripStops) {
+      points.push([stop.lon, stop.lat]);
+    }
     const center = new THREE.Vector3();
-    for (const [lon, lat] of coordinates) {
+    for (const [lon, lat] of points) {
       center.add(lonLatToVector3(lon, lat, 1));
     }
     if (center.lengthSq() === 0) return;
@@ -324,16 +414,17 @@ export class GlobeEngine {
     let low = MIN_DISTANCE;
     let high = Math.max(MAX_DISTANCE, this.frameDistance());
     let best = high;
+    const mobile = this.camera.aspect < 1;
+    const padX = mobile ? 0.93 : 0.9;
+    const padY = mobile ? 0.7 : 0.76;
 
-    for (let step = 0; step < 18; step += 1) {
+    for (let step = 0; step < 20; step += 1) {
       const mid = (low + high) / 2;
       this.camera.position.copy(center).multiplyScalar(mid);
       this.camera.lookAt(0, 0, 0);
       this.camera.updateMatrixWorld();
       let fits = true;
-      const padX = this.camera.aspect < 1 ? 0.7 : 0.8;
-      const padY = this.camera.aspect < 1 ? 0.62 : 0.68;
-      for (const [lon, lat] of coordinates) {
+      for (const [lon, lat] of points) {
         lonLatToVector3(lon, lat, 1, this.world);
         this.projected.copy(this.world).project(this.camera);
         if (
@@ -356,7 +447,7 @@ export class GlobeEngine {
     this.camera.position.copy(previousPosition);
     this.camera.quaternion.copy(previousQuaternion);
     this.framedDirection = center.clone();
-    this.framedDistance = Math.max(MIN_DISTANCE + 0.08, best);
+    this.framedDistance = Math.max(MIN_DISTANCE, best);
     this.controls.maxDistance = Math.max(MAX_DISTANCE, this.frameDistance() * 1.18);
     this.camera.position.copy(center).multiplyScalar(this.framedDistance);
     this.controls.target.set(0, 0, 0);
@@ -374,7 +465,7 @@ export class GlobeEngine {
         ? cameraDistance <= this.framedDistance * 1.28
         : cameraDistance <= 2.4;
     const markers = this.tripStops.map((stop) => {
-      lonLatToVector3(stop.lon, stop.lat, ROUTE_RADIUS, this.world);
+      lonLatToVector3(stop.lon, stop.lat, MARKER_RADIUS, this.world);
       const facing = this.world.clone().normalize().dot(cameraDir) > 0.12;
       this.projected.copy(this.world).project(this.camera);
       const visible =
@@ -390,21 +481,54 @@ export class GlobeEngine {
         y: (-this.projected.y * 0.5 + 0.5) * height,
         visible,
         showLabels,
+        kind: stop.kind,
+        sortOrder: stop.sortOrder,
       };
     });
-    this.handlers.onMarkers(markers);
+    const route: ScreenPoint[] = [];
+    const step = Math.max(1, Math.floor(this.tripRoute.length / 80));
+    for (let i = 0; i < this.tripRoute.length; i += step) {
+      const [lon, lat] = this.tripRoute[i];
+      lonLatToVector3(lon, lat, ROUTE_RADIUS, this.world);
+      if (this.world.clone().normalize().dot(cameraDir) <= 0.08) continue;
+      this.projected.copy(this.world).project(this.camera);
+      if (this.projected.z > 1) continue;
+      route.push({
+        x: (this.projected.x * 0.5 + 0.5) * width,
+        y: (-this.projected.y * 0.5 + 0.5) * height,
+      });
+    }
+    this.handlers.onMarkers(markers, route);
   }
 
   private updateRouteStyle(): void {
     const width = this.canvas.clientWidth || 1;
     const height = this.canvas.clientHeight || 1;
-    const distance = Math.max(this.camera.position.length(), 0.1);
-    const framed = this.framedDistance || 2;
-    const scale = THREE.MathUtils.clamp(framed / distance, 0.72, 1.55);
+    const pixelRatio = this.renderer.getPixelRatio();
     for (const material of this.lineMaterials) {
-      material.resolution.set(width, height);
+      material.resolution.set(width * pixelRatio, height * pixelRatio);
       const base = material.userData.baseWidth as number | undefined;
-      if (base) material.linewidth = base * scale;
+      if (base) material.linewidth = base * pixelRatio;
+    }
+    for (const material of this.outlineMaterials) {
+      material.resolution.set(width * pixelRatio, height * pixelRatio);
+      const base = material.userData.baseWidth as number | undefined;
+      if (base) material.linewidth = base * pixelRatio;
+    }
+    this.updateDashSize();
+  }
+
+  private updateDashSize(): void {
+    const height = this.canvas.clientHeight || 1;
+    const distance = this.camera.position.length();
+    const surfaceDistance = Math.max(0.03, distance - GLOBE_RADIUS);
+    const fov = THREE.MathUtils.degToRad(this.camera.fov);
+    const worldPerPixel = (2 * surfaceDistance * Math.tan(fov / 2)) / height;
+    const dashSize = SCENIC_DASH_PX * worldPerPixel;
+    const gapSize = SCENIC_GAP_PX * worldPerPixel;
+    for (const material of this.dashedMaterials) {
+      material.dashSize = dashSize;
+      material.gapSize = gapSize;
     }
   }
 
@@ -458,20 +582,99 @@ export class GlobeEngine {
     );
     graticule.name = "globe-graticule";
     graticule.renderOrder = 1;
+    this.graticule = graticule;
     this.scene.add(graticule);
 
-    const countries = new THREE.LineSegments(
-      buildCountryOutlineGeometry(collection),
-      new THREE.LineBasicMaterial({
-        color: 0xf4f1ea,
-        transparent: true,
-        opacity: 0.74,
-        depthWrite: false,
-      }),
+    const outlineGeometry = buildCountryOutlineGeometry(collection);
+    const countries = this.buildFatSegments(
+      segmentPositionsFromGeometry(outlineGeometry),
+      0xf4f1ea,
+      OUTLINE_WIDTH,
+      0.74,
+      1,
     );
+    outlineGeometry.dispose();
     countries.name = "globe-countries";
-    countries.renderOrder = 1;
+    this.lowDetailLines = countries;
     this.scene.add(countries);
+  }
+
+  private buildFatSegments(
+    positions: number[],
+    color: number,
+    linewidth: number,
+    opacity: number,
+    renderOrder: number,
+  ): LineSegments2 {
+    const geometry = new LineSegmentsGeometry();
+    geometry.setPositions(positions);
+    const material = new LineMaterial({
+      color,
+      linewidth,
+      transparent: true,
+      opacity,
+      depthWrite: false,
+    });
+    material.resolution.set(this.canvas.clientWidth || 1, this.canvas.clientHeight || 1);
+    material.userData.baseWidth = linewidth;
+    this.outlineMaterials.push(material);
+    const lines = new LineSegments2(geometry, material);
+    lines.renderOrder = renderOrder;
+    return lines;
+  }
+
+  private updateLevelOfDetail(): void {
+    const close = this.camera.position.length() < DETAIL_DISTANCE;
+    if (close) void this.ensureDetailLayer();
+    const showDetail = close && this.detailReady;
+    if (this.lowDetailLines) this.lowDetailLines.visible = !showDetail;
+    if (this.detailLayer) this.detailLayer.visible = showDetail;
+    if (this.graticule) this.graticule.visible = !close;
+  }
+
+  private ensureDetailLayer(): Promise<void> {
+    if (this.detailReady || this.detailLoading) {
+      return this.detailLoading ?? Promise.resolve();
+    }
+    this.detailLoading = this.loadDetailLayer();
+    return this.detailLoading;
+  }
+
+  private async loadDetailLayer(): Promise<void> {
+    try {
+      const response = await fetch("/geo/danube-region-10m.json");
+      if (!response.ok) {
+        throw new Error(`Detail outlines failed to load (${response.status}).`);
+      }
+      const tile = (await response.json()) as DetailTile;
+      if (this.disposed) return;
+      const layer = new THREE.Group();
+      layer.name = "globe-detail";
+      const borders = this.buildFatSegments(
+        densifyPolylinePositions([...tile.coastlines, ...tile.borders], OUTLINE_RADIUS),
+        0xf4f1ea,
+        OUTLINE_WIDTH,
+        0.86,
+        2,
+      );
+      borders.name = "globe-detail-borders";
+      const rivers = this.buildFatSegments(
+        densifyPolylinePositions(tile.rivers, RIVER_RADIUS),
+        0xd7e7f2,
+        RIVER_WIDTH,
+        0.9,
+        2,
+      );
+      rivers.name = "globe-detail-rivers";
+      layer.add(borders);
+      layer.add(rivers);
+      layer.visible = false;
+      this.detailLayer = layer;
+      this.scene.add(layer);
+      this.detailReady = true;
+    } catch {
+      this.detailLoading = null;
+    }
   }
 
   private createAtmosphereMaterial(
@@ -553,6 +756,11 @@ export class GlobeEngine {
     this.frameId = requestAnimationFrame(this.animate);
     this.controls.update();
     this.updateRouteStyle();
+    this.updateLevelOfDetail();
+    this.dashClock += 0.0007;
+    for (const material of this.dashedMaterials) {
+      material.dashOffset = -this.dashClock;
+    }
     this.emitMarkers();
     this.renderer.render(this.scene, this.camera);
   };

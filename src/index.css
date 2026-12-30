@@ -244,8 +244,8 @@ button {
 }
 
 .legend-scenic::before {
-  border-top: 3px dashed #ffd27a;
-  box-shadow: 0 0 8px rgba(255, 210, 122, 0.75);
+  border-top: 3px dashed #fff4d2;
+  box-shadow: 0 0 8px rgba(255, 244, 210, 0.8);
 }
 
 .flag-layer {
@@ -274,8 +274,8 @@ button {
 }
 
 .flag-pin-button {
-  width: 28px;
-  height: 28px;
+  width: 22px;
+  height: 34px;
   padding: 0;
   transform: translate(-50%, -100%);
   z-index: 4;
@@ -285,18 +285,35 @@ button {
   z-index: 3;
 }
 
-.flag-pin {
-  display: block;
-  width: 14px;
-  height: 18px;
-  margin: 10px auto 0;
+.flag-pole {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 1.5px;
+  height: 30px;
   background: #f3a84f;
-  clip-path: polygon(0 0, 100% 0, 100% 68%, 50% 100%, 0 68%);
-  box-shadow: 0 0 0 1px rgba(8, 8, 8, 0.45);
+  transform: translateX(-50%);
+  box-shadow: 0 0 0 0.5px rgba(8, 8, 8, 0.55);
 }
 
-.flag-pin-button.is-scenic .flag-pin {
-  background: #ffd27a;
+.flag-cloth {
+  position: absolute;
+  top: 1px;
+  left: calc(50% + 0.5px);
+  width: 12px;
+  height: 8px;
+  background: #f3a84f;
+  clip-path: polygon(0 0, 100% 18%, 100% 82%, 0 100%);
+  box-shadow: 0 0 0 1px rgba(8, 8, 8, 0.35);
+}
+
+.flag-pin-button.is-scenic .flag-pole,
+.flag-pin-button.is-scenic .flag-cloth {
+  background: #fff4d2;
+}
+
+.flag-pin-button.is-scenic .flag-cloth {
+  box-shadow: 0 0 6px rgba(255, 244, 210, 0.7);
 }
 
 .flag-label-button {
@@ -313,7 +330,8 @@ button {
 }
 
 .flag-label-button.is-scenic {
-  border-color: rgba(255, 210, 122, 0.7);
+  border-color: rgba(255, 244, 210, 0.75);
+  color: #fff8e8;
 }
 
 .stop-sheet-backdrop {
@@ -328,14 +346,32 @@ button {
 
 .stop-sheet {
   position: relative;
+  display: flex;
+  flex-direction: column;
   width: min(460px, 100%);
   max-height: min(86vh, 760px);
-  overflow: auto;
-  padding: 28px 24px 22px;
+  overflow: hidden;
+  padding: 0;
   border: 1px solid rgba(243, 168, 79, 0.45);
   background: #080808;
   color: #ffffff;
   font-family: "Josefin Sans", "Manrope", sans-serif;
+}
+
+.stop-sheet-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  flex: 0 0 auto;
+  padding: 28px 24px 12px;
+  background: #080808;
+  border-bottom: 1px solid rgba(243, 168, 79, 0.22);
+}
+
+.stop-sheet-body {
+  flex: 1 1 auto;
+  overflow: auto;
+  padding: 8px 24px 22px;
 }
 
 .stop-sheet-close {
@@ -381,6 +417,10 @@ button {
   font-size: 18px;
 }
 
+.stop-sheet-body > section:first-child h3 {
+  margin-top: 8px;
+}
+
 .stop-sheet h4 {
   font-size: 15px;
 }
@@ -396,6 +436,16 @@ button {
 .stop-sheet ul {
   margin: 0;
   padding-left: 18px;
+}
+
+.industry-list {
+  margin: 0 0 8px;
+}
+
+.industry-source {
+  color: #d4d4d4;
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .stop-sources {
@@ -434,8 +484,15 @@ button {
     position: static;
     display: block;
     height: auto;
+    max-width: calc(100% - 84px);
     padding: 10px 16px 8px;
     white-space: normal;
+  }
+
+  .session-user {
+    top: calc(100vw * 300 / 2400 + 12px);
+    left: auto;
+    right: 16px;
   }
 
   .globe-stage {
@@ -505,6 +562,13 @@ button {
     border-bottom: 0;
     border-left: 0;
     border-radius: 18px 18px 0 0;
-    padding-bottom: 28px;
+  }
+
+  .stop-sheet-header {
+    padding: 22px 20px 12px;
+  }
+
+  .stop-sheet-body {
+    padding: 8px 20px 28px;
   }
 }
