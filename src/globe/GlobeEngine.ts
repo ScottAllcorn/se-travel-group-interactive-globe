@@ -16,6 +16,8 @@ import {
   type DetailTile,
 } from "./geo";
 import { SatelliteLayer, viewSpanKm } from "./satellite";
+import { GlobeGestures, hitGlobeAt, projectWorld } from "./gestures";
+import { vectorToLonLat } from "./geo";
 
 function nearestIndex(points: LonLat[], target: LonLat): number {
   let best = 0;
@@ -201,6 +203,7 @@ export class GlobeEngine {
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly controls: OrbitControls;
+  private readonly gestures: GlobeGestures;
   private resizeObserver: ResizeObserver | null = null;
   private frameId = 0;
   private disposed = false;
@@ -262,17 +265,26 @@ export class GlobeEngine {
     this.camera = new THREE.PerspectiveCamera(36, 1, 0.004, 40);
 
     this.controls = new OrbitControls(this.camera, this.canvas);
-    this.controls.enableDamping = true;
-    this.controls.dampingFactor = 0.058;
+    this.controls.enableDamping = false;
     this.controls.enablePan = false;
-    this.controls.rotateSpeed = 0.52;
-    this.controls.zoomSpeed = 0.72;
+    this.controls.enableRotate = false;
+    this.controls.enableZoom = false;
     this.controls.minDistance = MIN_DISTANCE;
     this.controls.maxDistance = MAX_DISTANCE;
     this.controls.autoRotate = false;
     this.controls.autoRotateSpeed = 0.38;
     this.controls.target.set(0, 0, 0);
     this.controls.update();
+    this.controls.disconnect();
+    this.gestures = new GlobeGestures({
+      canvas: this.canvas,
+      camera: this.camera,
+      minDistance: () => this.controls.minDistance,
+      maxDistance: () => this.controls.maxDistance,
+      onCameraChange: () => {
+        this.controls.update();
+      },
+    });
 
     this.overlays.name = "phase-overlays";
     this.scene.add(this.overlays);
@@ -326,7 +338,28 @@ export class GlobeEngine {
     return this.autoRotate;
   }
 
+  pickSurface(clientX: number, clientY: number): { lon: number; lat: number } | null {
+    this.camera.updateMatrixWorld();
+    const hit = hitGlobeAt(this.camera, this.canvas, clientX, clientY);
+    return hit ? vectorToLonLat(hit) : null;
+  }
+
+  projectSurface(lon: number, lat: number): { x: number; y: number } | null {
+    this.camera.updateMatrixWorld();
+    return projectWorld(this.camera, this.canvas, lonLatToVector3(lon, lat, 1));
+  }
+
+  cameraDistance(): number {
+    return this.camera.position.length();
+  }
+
+  inertiaActive(): boolean {
+    return this.gestures.inertiaActive;
+  }
+
   resetView(): void {
+    this.gestures.stopInertia();
+    this.camera.up.set(0, 1, 0);
     if (this.tripRoute.length >= 2) {
       this.focusOnRoute(this.tripRoute);
       return;
@@ -642,6 +675,7 @@ export class GlobeEngine {
     this.framedDirection = center.clone();
     this.framedDistance = Math.max(MIN_DISTANCE, best);
     this.controls.maxDistance = Math.max(MAX_DISTANCE, this.frameDistance() * 1.18);
+    this.camera.up.set(0, 1, 0);
     this.camera.position.copy(center).multiplyScalar(this.framedDistance);
     this.controls.target.set(0, 0, 0);
     this.controls.update();
@@ -768,6 +802,7 @@ export class GlobeEngine {
     cancelAnimationFrame(this.frameId);
     this.resizeObserver?.disconnect();
     this.canvas.removeEventListener("webglcontextlost", this.handleContextLost);
+    this.gestures.dispose();
     this.satellite.dispose();
     this.controls.dispose();
 
@@ -1046,6 +1081,7 @@ export class GlobeEngine {
   private animate = (): void => {
     if (this.disposed) return;
     this.frameId = requestAnimationFrame(this.animate);
+    this.gestures.update(performance.now());
     this.controls.update();
     this.updateRouteStyle();
     this.updateLevelOfDetail();

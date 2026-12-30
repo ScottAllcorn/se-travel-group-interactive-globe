@@ -56,6 +56,20 @@ export function GlobeCanvas({
     }
 
     engineRef.current = engine;
+    const surface = canvas as HTMLCanvasElement & {
+      globeSurface?: {
+        pick: (clientX: number, clientY: number) => { lon: number; lat: number } | null;
+        project: (lon: number, lat: number) => { x: number; y: number } | null;
+        distance: () => number;
+        inertia: () => boolean;
+      };
+    };
+    surface.globeSurface = {
+      pick: (clientX, clientY) => engine.pickSurface(clientX, clientY),
+      project: (lon, lat) => engine.projectSurface(lon, lat),
+      distance: () => engine.cameraDistance(),
+      inertia: () => engine.inertiaActive(),
+    };
     void engine.start().then(() => {
       engine.setTripOverlay(tripRef.current);
       engine.setSatellitePreview(
@@ -67,6 +81,7 @@ export function GlobeCanvas({
     return () => {
       engine.dispose();
       engineRef.current = null;
+      delete surface.globeSurface;
     };
   }, [onReady, onError, onMarkers, onImagery]);
 

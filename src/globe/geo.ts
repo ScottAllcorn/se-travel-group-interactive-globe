@@ -26,6 +26,16 @@ export type CountryCollection = {
   features: CountryFeature[];
 };
 
+export function vectorToLonLat(point: THREE.Vector3): { lon: number; lat: number } {
+  const radius = point.length() || 1;
+  const lat = 90 - THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(point.y / radius, -1, 1)));
+  const theta = Math.atan2(point.z, -point.x);
+  let lon = THREE.MathUtils.radToDeg(theta) - 180;
+  if (lon < -180) lon += 360;
+  if (lon > 180) lon -= 360;
+  return { lon, lat };
+}
+
 export function lonLatToVector3(
   lon: number,
   lat: number,

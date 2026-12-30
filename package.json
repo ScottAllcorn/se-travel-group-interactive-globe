@@ -9,7 +9,8 @@
     "preview": "npm run dev",
     "typecheck": "tsc --noEmit",
     "test:country-candidates": "node --experimental-strip-types scripts/check-country-candidates.ts",
-    "test:country-labels": "node scripts/check-country-labels.mjs"
+    "test:country-labels": "node scripts/check-country-labels.mjs",
+    "test:gestures": "node scripts/check-globe-gestures.mjs"
   },
   "dependencies": {
     "@fontsource/josefin-sans": "^5.2.8",
