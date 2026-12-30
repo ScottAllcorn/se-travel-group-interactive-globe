@@ -1,5 +1,8 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { Line2 } from "three/examples/jsm/lines/Line2.js";
+import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
+import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import {
   buildCountryOutlineGeometry,
   buildGraticuleGeometry,
@@ -71,7 +74,7 @@ function densifyOnSphere(
 }
 
 const VIEW_DIRECTION = new THREE.Vector3(1.18, 0.52, 4.92).normalize();
-const MIN_DISTANCE = 1.48;
+const MIN_DISTANCE = 1.14;
 const MAX_DISTANCE = 7.4;
 const FRAME_MARGIN = 1.34;
 const ROUTE_RADIUS = 1.006;
@@ -90,6 +93,7 @@ export type ProjectedMarker = {
   x: number;
   y: number;
   visible: boolean;
+  showLabels: boolean;
 };
 
 export type GlobeEngineHandlers = {
@@ -113,6 +117,10 @@ export class GlobeEngine {
   private autoRotate = false;
   private fittedDistance = 5;
   private tripStops: { id: string; lon: number; lat: number }[] = [];
+  private tripRoute: LonLat[] = [];
+  private framedDirection: THREE.Vector3 | null = null;
+  private framedDistance = 0;
+  private readonly lineMaterials: LineMaterial[] = [];
   private readonly projected = new THREE.Vector3();
   private readonly world = new THREE.Vector3();
 
@@ -140,7 +148,7 @@ export class GlobeEngine {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x080808);
 
-    this.camera = new THREE.PerspectiveCamera(36, 1, 0.1, 40);
+    this.camera = new THREE.PerspectiveCamera(36, 1, 0.05, 40);
 
     this.controls = new OrbitControls(this.camera, this.canvas);
     this.controls.enableDamping = true;
@@ -196,6 +204,10 @@ export class GlobeEngine {
   }
 
   resetView(): void {
+    if (this.tripRoute.length >= 2) {
+      this.focusOnRoute(this.tripRoute);
+      return;
+    }
     const distance = this.frameDistance();
     this.fittedDistance = distance;
     this.controls.maxDistance = Math.max(MAX_DISTANCE, distance * 1.18);
@@ -207,7 +219,10 @@ export class GlobeEngine {
   setTripOverlay(trip: TripOverlay | null): void {
     this.clearTripOverlay();
     this.tripStops = trip?.stops ?? [];
+    this.tripRoute = trip?.route ?? [];
     if (!trip) {
+      this.framedDirection = null;
+      this.framedDistance = 0;
       this.emitMarkers();
       return;
     }
@@ -218,14 +233,12 @@ export class GlobeEngine {
     const cruisePieces = splitRouteAroundScenic(trip.route, scenic);
     for (const piece of cruisePieces) {
       if (piece.length >= 2) {
-        this.overlays.add(this.buildRouteLine(piece, 0xf3a84f, ROUTE_RADIUS, false));
+        this.addRouteStroke(piece, 0xf3a84f, ROUTE_RADIUS, false, 7.5, 16);
       }
     }
 
     for (const segment of scenic) {
-      this.overlays.add(
-        this.buildRouteLine(segment.coordinates, 0xffffff, SCENIC_RADIUS, true),
-      );
+      this.addRouteStroke(segment.coordinates, 0xffd27a, SCENIC_RADIUS, true, 6.5, 14);
     }
 
     if (trip.route.length >= 2) {
@@ -238,7 +251,7 @@ export class GlobeEngine {
     const children = [...this.overlays.children];
     for (const child of children) {
       this.overlays.remove(child);
-      const line = child as THREE.Line;
+      const line = child as Line2;
       line.geometry?.dispose();
       const material = line.material;
       if (Array.isArray(material)) {
@@ -247,34 +260,54 @@ export class GlobeEngine {
         material?.dispose();
       }
     }
+    this.lineMaterials.length = 0;
   }
 
-  private buildRouteLine(
+  private addRouteStroke(
     coordinates: LonLat[],
     color: number,
     radius: number,
     dashed: boolean,
-  ): THREE.Line {
+    coreWidth: number,
+    glowWidth: number,
+  ): void {
+    this.overlays.add(
+      this.buildFatLine(coordinates, color, radius, dashed, glowWidth, 0.28, dashed ? 5 : 4),
+    );
+    this.overlays.add(
+      this.buildFatLine(coordinates, color, radius, dashed, coreWidth, 0.98, dashed ? 7 : 6),
+    );
+  }
+
+  private buildFatLine(
+    coordinates: LonLat[],
+    color: number,
+    radius: number,
+    dashed: boolean,
+    linewidth: number,
+    opacity: number,
+    renderOrder: number,
+  ): Line2 {
     const points = densifyOnSphere(coordinates, radius);
-    const geometry = new THREE.BufferGeometry().setFromPoints(points);
-    const material = dashed
-      ? new THREE.LineDashedMaterial({
-          color,
-          dashSize: 0.04,
-          gapSize: 0.022,
-          transparent: true,
-          opacity: 1,
-          depthWrite: false,
-        })
-      : new THREE.LineBasicMaterial({
-          color,
-          transparent: true,
-          opacity: 0.96,
-          depthWrite: false,
-        });
-    const line = new THREE.Line(geometry, material);
-    if (dashed) line.computeLineDistances();
-    line.renderOrder = dashed ? 5 : 4;
+    const geometry = new LineGeometry();
+    geometry.setFromPoints(points);
+    const material = new LineMaterial({
+      color,
+      linewidth,
+      transparent: true,
+      opacity,
+      depthWrite: false,
+      dashed,
+      dashScale: 1,
+      dashSize: 0.045,
+      gapSize: 0.028,
+    });
+    material.resolution.set(this.canvas.clientWidth || 1, this.canvas.clientHeight || 1);
+    material.userData.baseWidth = linewidth;
+    this.lineMaterials.push(material);
+    const line = new Line2(geometry, material);
+    line.computeLineDistances();
+    line.renderOrder = renderOrder;
     return line;
   }
 
@@ -285,8 +318,47 @@ export class GlobeEngine {
     }
     if (center.lengthSq() === 0) return;
     center.normalize();
-    const distance = Math.max(MIN_DISTANCE + 0.18, Math.min(this.frameDistance() * 0.38, 1.86));
-    this.camera.position.copy(center).multiplyScalar(distance);
+
+    const previousPosition = this.camera.position.clone();
+    const previousQuaternion = this.camera.quaternion.clone();
+    let low = MIN_DISTANCE;
+    let high = Math.max(MAX_DISTANCE, this.frameDistance());
+    let best = high;
+
+    for (let step = 0; step < 18; step += 1) {
+      const mid = (low + high) / 2;
+      this.camera.position.copy(center).multiplyScalar(mid);
+      this.camera.lookAt(0, 0, 0);
+      this.camera.updateMatrixWorld();
+      let fits = true;
+      const padX = this.camera.aspect < 1 ? 0.7 : 0.8;
+      const padY = this.camera.aspect < 1 ? 0.62 : 0.68;
+      for (const [lon, lat] of coordinates) {
+        lonLatToVector3(lon, lat, 1, this.world);
+        this.projected.copy(this.world).project(this.camera);
+        if (
+          Math.abs(this.projected.x) > padX ||
+          Math.abs(this.projected.y) > padY ||
+          this.projected.z > 1
+        ) {
+          fits = false;
+          break;
+        }
+      }
+      if (fits) {
+        best = mid;
+        high = mid;
+      } else {
+        low = mid;
+      }
+    }
+
+    this.camera.position.copy(previousPosition);
+    this.camera.quaternion.copy(previousQuaternion);
+    this.framedDirection = center.clone();
+    this.framedDistance = Math.max(MIN_DISTANCE + 0.08, best);
+    this.controls.maxDistance = Math.max(MAX_DISTANCE, this.frameDistance() * 1.18);
+    this.camera.position.copy(center).multiplyScalar(this.framedDistance);
     this.controls.target.set(0, 0, 0);
     this.controls.update();
   }
@@ -296,6 +368,11 @@ export class GlobeEngine {
     const width = this.canvas.clientWidth || 1;
     const height = this.canvas.clientHeight || 1;
     const cameraDir = this.camera.position.clone().normalize();
+    const cameraDistance = this.camera.position.length();
+    const showLabels =
+      this.framedDistance > 0
+        ? cameraDistance <= this.framedDistance * 1.28
+        : cameraDistance <= 2.4;
     const markers = this.tripStops.map((stop) => {
       lonLatToVector3(stop.lon, stop.lat, ROUTE_RADIUS, this.world);
       const facing = this.world.clone().normalize().dot(cameraDir) > 0.12;
@@ -312,9 +389,23 @@ export class GlobeEngine {
         x: (this.projected.x * 0.5 + 0.5) * width,
         y: (-this.projected.y * 0.5 + 0.5) * height,
         visible,
+        showLabels,
       };
     });
     this.handlers.onMarkers(markers);
+  }
+
+  private updateRouteStyle(): void {
+    const width = this.canvas.clientWidth || 1;
+    const height = this.canvas.clientHeight || 1;
+    const distance = Math.max(this.camera.position.length(), 0.1);
+    const framed = this.framedDistance || 2;
+    const scale = THREE.MathUtils.clamp(framed / distance, 0.72, 1.55);
+    for (const material of this.lineMaterials) {
+      material.resolution.set(width, height);
+      const base = material.userData.baseWidth as number | undefined;
+      if (base) material.linewidth = base * scale;
+    }
   }
 
   dispose(): void {
@@ -445,17 +536,23 @@ export class GlobeEngine {
 
     const nextFit = this.frameDistance();
     this.controls.maxDistance = Math.max(MAX_DISTANCE, nextFit * 1.18);
-    if (Math.abs(currentDistance - previousFit) < 0.12) {
+    if (this.tripRoute.length >= 2 && this.framedDirection) {
+      if (Math.abs(currentDistance - this.framedDistance) < 0.12) {
+        this.focusOnRoute(this.tripRoute);
+      }
+    } else if (Math.abs(currentDistance - previousFit) < 0.12) {
       this.camera.position.copy(VIEW_DIRECTION).multiplyScalar(nextFit);
       this.controls.update();
     }
     this.fittedDistance = nextFit;
+    this.updateRouteStyle();
   }
 
   private animate = (): void => {
     if (this.disposed) return;
     this.frameId = requestAnimationFrame(this.animate);
     this.controls.update();
+    this.updateRouteStyle();
     this.emitMarkers();
     this.renderer.render(this.scene, this.camera);
   };

@@ -203,11 +203,49 @@ button {
   z-index: 2;
   max-width: min(420px, 42vw);
   margin: 0;
-  color: var(--faint);
-  font-size: 11px;
-  line-height: 1.4;
+  color: #d4d4d4;
+  font-size: 12px;
+  line-height: 1.45;
   text-align: right;
   pointer-events: none;
+}
+
+.route-legend {
+  position: absolute;
+  left: 28px;
+  bottom: 78px;
+  z-index: 3;
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid rgba(243, 168, 79, 0.45);
+  background: rgba(8, 8, 8, 0.82);
+  color: #ffffff;
+  font-family: "Josefin Sans", "Manrope", sans-serif;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  pointer-events: none;
+}
+
+.legend-route,
+.legend-scenic {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.legend-route::before,
+.legend-scenic::before {
+  content: "";
+  width: 28px;
+  height: 0;
+  border-top: 3px solid #f3a84f;
+  box-shadow: 0 0 8px rgba(243, 168, 79, 0.7);
+}
+
+.legend-scenic::before {
+  border-top: 3px dashed #ffd27a;
+  box-shadow: 0 0 8px rgba(255, 210, 122, 0.75);
 }
 
 .flag-layer {
@@ -217,36 +255,52 @@ button {
   pointer-events: none;
 }
 
-.flag-marker {
+.flag-leaders {
   position: absolute;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 44px;
-  min-height: 44px;
-  padding: 4px 8px 4px 4px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.flag-pin-button,
+.flag-label-button {
+  position: absolute;
   border: 0;
   background: transparent;
   color: #ffffff;
-  transform: translate(-8px, -22px);
   pointer-events: auto;
   cursor: pointer;
-  z-index: 2;
+}
+
+.flag-pin-button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  transform: translate(-50%, -100%);
+  z-index: 4;
+}
+
+.flag-pin-button.is-scenic {
+  z-index: 3;
 }
 
 .flag-pin {
+  display: block;
   width: 14px;
   height: 18px;
+  margin: 10px auto 0;
   background: #f3a84f;
   clip-path: polygon(0 0, 100% 0, 100% 68%, 50% 100%, 0 68%);
   box-shadow: 0 0 0 1px rgba(8, 8, 8, 0.45);
 }
 
-.flag-marker.is-scenic .flag-pin {
-  background: #ffffff;
+.flag-pin-button.is-scenic .flag-pin {
+  background: #ffd27a;
 }
 
-.flag-label {
+.flag-label-button {
+  max-width: 176px;
   padding: 4px 8px;
   border: 1px solid rgba(243, 168, 79, 0.45);
   border-radius: 999px;
@@ -255,10 +309,11 @@ button {
   font-size: 12px;
   letter-spacing: 0.04em;
   white-space: nowrap;
+  z-index: 2;
 }
 
-.flag-marker.is-scenic .flag-label {
-  border-color: rgba(255, 255, 255, 0.45);
+.flag-label-button.is-scenic {
+  border-color: rgba(255, 210, 122, 0.7);
 }
 
 .stop-sheet-backdrop {
@@ -426,8 +481,13 @@ button {
     text-align: center;
   }
 
-  .flag-label {
-    max-width: 158px;
+  .route-legend {
+    left: 16px;
+    bottom: 118px;
+  }
+
+  .flag-label-button {
+    max-width: 148px;
     font-size: 11px;
     white-space: normal;
     line-height: 1.2;

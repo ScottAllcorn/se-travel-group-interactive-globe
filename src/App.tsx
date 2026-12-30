@@ -46,6 +46,121 @@ type TripRecord = {
   segments: TripSegment[];
 };
 
+type LabelLayout = {
+  id: string;
+  pinX: number;
+  pinY: number;
+  labelX: number;
+  labelY: number;
+  visible: boolean;
+  showLabels: boolean;
+};
+
+function layoutLabels(
+  markers: ProjectedMarker[],
+  stageWidth: number,
+  stageHeight: number,
+): Map<string, LabelLayout> {
+  const compact = stageWidth < 760;
+  const labelWidth = compact ? 136 : 168;
+  const labelHeight = compact ? 26 : 28;
+  const placed: LabelLayout[] = [];
+  const visibleMarkers = markers
+    .filter((marker) => marker.visible)
+    .slice()
+    .sort((a, b) => a.x - b.x);
+
+  const clamp = (value: number, min: number, max: number) =>
+    Math.min(Math.max(value, min), Math.max(min, max));
+
+  visibleMarkers.forEach((marker, index) => {
+    const preferAbove = index % 2 === 0;
+    let labelX = marker.x - labelWidth / 2;
+    let labelY = preferAbove ? marker.y - labelHeight - 18 : marker.y + 16;
+
+    if (marker.showLabels) {
+      const candidates = [
+        { x: marker.x - labelWidth / 2, y: marker.y - labelHeight - 18 },
+        { x: marker.x - labelWidth / 2, y: marker.y + 16 },
+        { x: marker.x + 14, y: marker.y - labelHeight - 10 },
+        { x: marker.x - labelWidth - 14, y: marker.y - labelHeight - 10 },
+        { x: marker.x + 14, y: marker.y + 12 },
+        { x: marker.x - labelWidth - 14, y: marker.y + 12 },
+        { x: marker.x - labelWidth / 2, y: marker.y - labelHeight - 46 },
+        { x: marker.x - labelWidth / 2, y: marker.y + 44 },
+      ];
+      if (!preferAbove) {
+        candidates.unshift(candidates.splice(1, 1)[0]);
+      }
+      const extraCandidates = [
+        { x: marker.x + 18, y: marker.y - labelHeight - 36 },
+        { x: marker.x - labelWidth - 18, y: marker.y - labelHeight - 36 },
+        { x: marker.x + 18, y: marker.y + 34 },
+        { x: marker.x - labelWidth - 18, y: marker.y + 34 },
+        { x: marker.x - labelWidth / 2, y: marker.y - labelHeight - 68 },
+        { x: marker.x - labelWidth / 2, y: marker.y + 66 },
+      ];
+      const allCandidates = [...candidates, ...extraCandidates];
+      const penalty = (x: number, y: number) => {
+        let score = 0;
+        for (const other of placed) {
+          if (!other.showLabels) continue;
+          const overlapX = Math.max(
+            0,
+            labelWidth - 10 - Math.abs(other.labelX - x),
+          );
+          const overlapY = Math.max(
+            0,
+            labelHeight + 4 - Math.abs(other.labelY - y),
+          );
+          score += overlapX * overlapY;
+        }
+        for (const other of visibleMarkers) {
+          if (other.id === marker.id) continue;
+          if (
+            other.x >= x - 4 &&
+            other.x <= x + labelWidth + 4 &&
+            other.y >= y - 4 &&
+            other.y <= y + labelHeight + 4
+          ) {
+            score += 400;
+          }
+        }
+        return score;
+      };
+      let best = {
+        x: clamp(allCandidates[0].x, 8, stageWidth - labelWidth - 8),
+        y: clamp(allCandidates[0].y, 8, stageHeight - labelHeight - 8),
+        score: Number.POSITIVE_INFINITY,
+      };
+      for (const candidate of allCandidates) {
+        const x = clamp(candidate.x, 8, stageWidth - labelWidth - 8);
+        const y = clamp(candidate.y, 8, stageHeight - labelHeight - 8);
+        const score = penalty(x, y);
+        if (score < best.score) best = { x, y, score };
+        if (score === 0) break;
+      }
+      labelX = best.x;
+      labelY = best.y;
+    } else {
+      labelX = clamp(labelX, 8, stageWidth - labelWidth - 8);
+      labelY = clamp(labelY, 8, stageHeight - labelHeight - 8);
+    }
+
+    placed.push({
+      id: marker.id,
+      pinX: marker.x,
+      pinY: marker.y,
+      labelX,
+      labelY,
+      visible: true,
+      showLabels: marker.showLabels,
+    });
+  });
+
+  return new Map(placed.map((entry) => [entry.id, entry]));
+}
+
 export function App({
   username,
   role,
@@ -60,6 +175,7 @@ export function App({
   const [trips, setTrips] = useState<TripRecord[]>([]);
   const [markers, setMarkers] = useState<ProjectedMarker[]>([]);
   const [openStopId, setOpenStopId] = useState<string | null>(null);
+  const [stageSize, setStageSize] = useState({ width: 1440, height: 900 });
 
   const handleReady = useCallback(() => {
     setReady(true);
@@ -105,51 +221,25 @@ export function App({
   }, [trip]);
 
   const openStop = trip?.stops.find((stop) => stop.id === openStopId) ?? null;
-  const laidOutMarkers = useMemo(() => {
-    const stageWidth =
-      typeof window === "undefined" ? 1440 : Math.max(window.innerWidth, 1);
-    const labelWidth = stageWidth < 760 ? 156 : 188;
-    const labelHeight = 46;
-    const placed = markers
-      .filter((marker) => marker.visible)
-      .map((marker) => ({
-        id: marker.id,
-        x: Math.min(Math.max(marker.x, 8), Math.max(8, stageWidth - labelWidth - 8)),
-        y: marker.y,
-        visible: true,
-      }));
+  useEffect(() => {
+    const stage = document.querySelector(".globe-stage");
+    if (!stage) return;
+    const update = () => {
+      setStageSize({
+        width: stage.clientWidth || window.innerWidth,
+        height: stage.clientHeight || window.innerHeight,
+      });
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, []);
 
-    for (let pass = 0; pass < 8; pass += 1) {
-      for (let i = 0; i < placed.length; i += 1) {
-        for (let j = i + 1; j < placed.length; j += 1) {
-          const a = placed[i];
-          const b = placed[j];
-          const overlapX = Math.abs(a.x - b.x) < labelWidth - 12;
-          const overlapY = Math.abs(a.y - b.y) < labelHeight;
-          if (!overlapX || !overlapY) continue;
-          const push = labelHeight - Math.abs(a.y - b.y) + 4;
-          if (b.y >= a.y) b.y += push;
-          else b.y -= push;
-        }
-      }
-    }
-
-    const stageHeight =
-      typeof document === "undefined"
-        ? 800
-        : (document.querySelector(".globe-stage")?.clientHeight ?? window.innerHeight);
-    const maxY = stageHeight - (stageWidth < 760 ? 150 : 72);
-    const lowest = placed.reduce((max, marker) => Math.max(max, marker.y), 0);
-    if (lowest > maxY) {
-      const shift = lowest - maxY;
-      for (const marker of placed) marker.y -= shift;
-    }
-    for (const marker of placed) {
-      marker.y = Math.max(marker.y, 28);
-    }
-
-    return new Map(placed.map((marker) => [marker.id, marker]));
-  }, [markers]);
+  const laidOutMarkers = useMemo(
+    () => layoutLabels(markers, stageSize.width, stageSize.height),
+    [markers, stageSize],
+  );
 
   const sampleLoaded = trips.some((entry) => entry.isSample);
 
@@ -165,22 +255,51 @@ export function App({
           onMarkers={handleMarkers}
         />
         <div className="flag-layer">
+          <svg className="flag-leaders" aria-hidden="true">
+            {trip?.stops.map((stop) => {
+              const marker = laidOutMarkers.get(stop.id);
+              if (!marker?.visible || !marker.showLabels) return null;
+              return (
+                <line
+                  key={`leader-${stop.id}`}
+                  x1={marker.pinX}
+                  y1={marker.pinY}
+                  x2={marker.labelX + 10}
+                  y2={marker.labelY + 14}
+                  stroke={stop.kind === "scenic" ? "#ffd27a" : "#f3a84f"}
+                  strokeWidth="1"
+                />
+              );
+            })}
+          </svg>
           {trip?.stops.map((stop) => {
             const marker = laidOutMarkers.get(stop.id);
             if (!marker?.visible) return null;
             return (
-              <button
-                key={stop.id}
-                type="button"
-                className={`flag-marker${stop.kind === "scenic" ? " is-scenic" : ""}`}
-                style={{ left: marker.x, top: marker.y }}
-                onClick={() => setOpenStopId(stop.id)}
-              >
-                <span className="flag-pin" aria-hidden="true" />
-                <span className="flag-label">
-                  {stop.name} · {stop.daysLabel}
-                </span>
-              </button>
+              <div key={stop.id}>
+                <button
+                  type="button"
+                  className={`flag-pin-button${stop.kind === "scenic" ? " is-scenic" : ""}`}
+                  style={{ left: marker.pinX, top: marker.pinY }}
+                  aria-label={`${stop.name} · ${stop.daysLabel}`}
+                  data-stop-id={stop.id}
+                  data-lon={stop.lon}
+                  data-lat={stop.lat}
+                  onClick={() => setOpenStopId(stop.id)}
+                >
+                  <span className="flag-pin" aria-hidden="true" />
+                </button>
+                {marker.showLabels ? (
+                  <button
+                    type="button"
+                    className={`flag-label-button${stop.kind === "scenic" ? " is-scenic" : ""}`}
+                    style={{ left: marker.labelX, top: marker.labelY }}
+                    onClick={() => setOpenStopId(stop.id)}
+                  >
+                    {stop.name} · {stop.daysLabel}
+                  </button>
+                ) : null}
+              </div>
             );
           })}
         </div>
@@ -206,6 +325,13 @@ export function App({
       {sampleLoaded ? (
         <div className="sample-badge" role="status">
           Sample Data
+        </div>
+      ) : null}
+
+      {trip ? (
+        <div className="route-legend" aria-label="Map legend">
+          <span className="legend-route">Route</span>
+          <span className="legend-scenic">Scenic Sailing</span>
         </div>
       ) : null}
 
@@ -280,7 +406,14 @@ export function App({
             <section>
               <h3>About The Area</h3>
               {openStop.about.population ? <p>{openStop.about.population}</p> : null}
-              {openStop.about.industries ? <p>{openStop.about.industries}</p> : null}
+              {openStop.kind === "port" && openStop.about.industries ? (
+                <>
+                  <h4>Major Industries</h4>
+                  <p>{openStop.about.industries}</p>
+                </>
+              ) : openStop.about.industries ? (
+                <p>{openStop.about.industries}</p>
+              ) : null}
               {openStop.about.facts?.length ? (
                 <ul>
                   {openStop.about.facts.map((fact) => (

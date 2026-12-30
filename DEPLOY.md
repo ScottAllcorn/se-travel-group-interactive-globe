@@ -24,6 +24,16 @@ Each Worker secret must be at least 12 characters. On boot, a changed secret rep
 
 The sample seed is idempotent. Re-running `sql/seed-sample-danube.sql` replaces the sample trip and restores it after removal. It attaches the cruise to the Demo Client customer and marks every sample row `is_sample = 1`.
 
+## Update the live sample trip
+
+After a code deploy, refresh the sample trip already stored in D1 with the same idempotent seed:
+
+```bash
+npx wrangler d1 execute se-travel-group-globe --remote --file sql/seed-sample-danube.sql
+```
+
+Local updates use `--local` instead of `--remote`. Re-running the file deletes the existing sample rows and inserts the current sample trip, including the port Major Industries text.
+
 ## Remove sample data
 
 Admins can open `/admin` and use **Remove Sample Data**. The control asks for confirmation, then deletes every `is_sample` row.
