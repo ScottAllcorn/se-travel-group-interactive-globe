@@ -1,5 +1,5 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { sql } from "./db";
+import { randomToken, sha256Hex, verifyPassword } from "./passwords";
+import type { SqlDb } from "./sql";
 
 export const SESSION_COOKIE = "stg_session";
 export const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
@@ -22,13 +22,9 @@ type UserRow = {
   password_hash: string;
   role: Role;
   customer_id: string | null;
-  active: boolean;
+  active: number | boolean;
   display_name: string | null;
 };
-
-export function hashToken(token: string): string {
-  return createHash("sha256").update(token).digest("hex");
-}
 
 export function readCookie(header: string | null, name: string): string | null {
   if (!header) return null;
@@ -43,12 +39,15 @@ export function readCookie(header: string | null, name: string): string | null {
 
 export function clientKey(request: Request, username: string): string {
   const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  const ip = forwarded || request.headers.get("x-real-ip") || "local";
+  const ip =
+    forwarded ||
+    request.headers.get("cf-connecting-ip") ||
+    request.headers.get("x-real-ip") ||
+    "local";
   return `${ip}|${username.toLowerCase()}`;
 }
 
 export function cookieSecure(request: Request): boolean {
-  if ((process.env.CURSOR_APP_ID?.trim() ?? "") !== "") return true;
   const proto = request.headers.get("x-forwarded-proto");
   if (proto) return proto.split(",")[0]?.trim() === "https";
   return new URL(request.url).protocol === "https:";
@@ -82,9 +81,13 @@ export function clearSessionCookie(request: Request): string {
   return parts.join("; ");
 }
 
-export async function isLocked(attemptKey: string): Promise<boolean> {
-  const rows = await sql<{ locked_until: string | Date | null }>(
-    "select locked_until from login_attempts where attempt_key = $1",
+function isActive(value: number | boolean): boolean {
+  return value === true || value === 1;
+}
+
+export async function isLocked(db: SqlDb, attemptKey: string): Promise<boolean> {
+  const rows = await db.all<{ locked_until: string | null }>(
+    "select locked_until from login_attempts where attempt_key = ?",
     [attemptKey],
   );
   const lockedUntil = rows[0]?.locked_until;
@@ -92,82 +95,108 @@ export async function isLocked(attemptKey: string): Promise<boolean> {
   return new Date(lockedUntil).getTime() > Date.now();
 }
 
-export async function recordFailure(attemptKey: string): Promise<void> {
-  const rows = await sql<{ failed_count: number }>(
-    "select failed_count from login_attempts where attempt_key = $1",
+export async function recordFailure(
+  db: SqlDb,
+  attemptKey: string,
+): Promise<void> {
+  const rows = await db.all<{ failed_count: number }>(
+    "select failed_count from login_attempts where attempt_key = ?",
     [attemptKey],
   );
   const next = (rows[0]?.failed_count ?? 0) + 1;
   const lockedUntil =
     next >= MAX_FAILURES ? new Date(Date.now() + LOCK_MS).toISOString() : null;
-  await sql(
+  await db.run(
     `insert into login_attempts (attempt_key, failed_count, locked_until, updated_at)
-     values ($1, $2, $3, now())
+     values (?, ?, ?, ?)
      on conflict (attempt_key) do update
-       set failed_count = $2, locked_until = $3, updated_at = now()`,
-    [attemptKey, next, lockedUntil],
+       set failed_count = excluded.failed_count,
+           locked_until = excluded.locked_until,
+           updated_at = excluded.updated_at`,
+    [attemptKey, next, lockedUntil, new Date().toISOString()],
   );
 }
 
-export async function clearFailures(attemptKey: string): Promise<void> {
-  await sql("delete from login_attempts where attempt_key = $1", [attemptKey]);
+export async function clearFailures(
+  db: SqlDb,
+  attemptKey: string,
+): Promise<void> {
+  await db.run("delete from login_attempts where attempt_key = ?", [attemptKey]);
 }
 
 export async function findUserByUsername(
+  db: SqlDb,
   username: string,
 ): Promise<UserRow | null> {
-  const rows = await sql<UserRow>(
+  const rows = await db.all<UserRow>(
     `select u.id, u.username, u.password_hash, u.role, u.customer_id, u.active,
             c.display_name
        from users u
        left join customers c on c.id = u.customer_id
-      where lower(u.username) = lower($1)`,
+      where lower(u.username) = lower(?)`,
     [username],
   );
   return rows[0] ?? null;
 }
 
-export async function createSession(userId: string): Promise<string> {
-  const token = randomBytes(32).toString("base64url");
+export async function authenticate(
+  db: SqlDb,
+  username: string,
+  password: string,
+): Promise<UserRow | null> {
+  const user = await findUserByUsername(db, username);
+  if (!user || !isActive(user.active)) return null;
+  const ok = await verifyPassword(user.password_hash, password);
+  return ok ? user : null;
+}
+
+export async function createSession(db: SqlDb, userId: string): Promise<string> {
+  const token = randomToken(32);
   const expires = new Date(Date.now() + SESSION_TTL_MS).toISOString();
-  await sql(
+  await db.run(
     `insert into sessions (id, user_id, token_hash, expires_at)
-     values ($1, $2, $3, $4)`,
-    [randomUUID(), userId, hashToken(token), expires],
+     values (?, ?, ?, ?)`,
+    [crypto.randomUUID(), userId, await sha256Hex(token), expires],
   );
   return token;
 }
 
-export async function destroySession(token: string | null): Promise<void> {
+export async function destroySession(
+  db: SqlDb,
+  token: string | null,
+): Promise<void> {
   if (!token) return;
-  await sql("delete from sessions where token_hash = $1", [hashToken(token)]);
+  await db.run("delete from sessions where token_hash = ?", [
+    await sha256Hex(token),
+  ]);
 }
 
 export async function getSessionUser(
+  db: SqlDb,
   request: Request,
 ): Promise<SessionUser | null> {
   const token = readCookie(request.headers.get("cookie"), SESSION_COOKIE);
   if (!token) return null;
-  const rows = await sql<{
+  const rows = await db.all<{
     id: string;
     username: string;
     role: Role;
     customer_id: string | null;
     display_name: string | null;
-    active: boolean;
-    expires_at: string | Date;
+    active: number | boolean;
+    expires_at: string;
   }>(
     `select u.id, u.username, u.role, u.customer_id, u.active, c.display_name, s.expires_at
        from sessions s
        join users u on u.id = s.user_id
        left join customers c on c.id = u.customer_id
-      where s.token_hash = $1`,
-    [hashToken(token)],
+      where s.token_hash = ?`,
+    [await sha256Hex(token)],
   );
   const row = rows[0];
-  if (!row || !row.active) return null;
+  if (!row || !isActive(row.active)) return null;
   if (new Date(row.expires_at).getTime() <= Date.now()) {
-    await destroySession(token);
+    await destroySession(db, token);
     return null;
   }
   return {
@@ -177,38 +206,6 @@ export async function getSessionUser(
     customerId: row.customer_id,
     customerName: row.display_name,
   };
-}
-
-export async function requireSession(
-  request: Request,
-): Promise<SessionUser | Response> {
-  const user = await getSessionUser(request);
-  if (!user) {
-    return new Response(null, {
-      status: 302,
-      headers: { Location: "/login", "Cache-Control": "private, no-store" },
-    });
-  }
-  return user;
-}
-
-export async function requireAdmin(
-  request: Request,
-): Promise<SessionUser | Response> {
-  const user = await getSessionUser(request);
-  if (!user) {
-    return new Response(null, {
-      status: 302,
-      headers: { Location: "/login", "Cache-Control": "private, no-store" },
-    });
-  }
-  if (user.role !== "admin") {
-    return new Response("Forbidden", {
-      status: 403,
-      headers: { "Cache-Control": "private, no-store" },
-    });
-  }
-  return user;
 }
 
 export function scopedCustomerId(user: SessionUser): string | null {

@@ -1,39 +1,40 @@
 create table if not exists customers (
-  id uuid primary key,
+  id text primary key,
   display_name text not null,
-  created_at timestamptz not null default now()
+  created_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
 create table if not exists users (
-  id uuid primary key,
-  username text not null unique,
+  id text primary key,
+  username text not null unique collate nocase,
   password_hash text not null,
   role text not null check (role in ('customer', 'admin')),
-  customer_id uuid references customers (id),
-  active boolean not null default true,
-  created_at timestamptz not null default now()
+  customer_id text references customers (id),
+  active integer not null default 1,
+  secret_fingerprint text,
+  created_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
 create table if not exists trips (
-  id uuid primary key,
-  customer_id uuid not null references customers (id),
+  id text primary key,
+  customer_id text not null references customers (id),
   title text,
-  created_at timestamptz not null default now()
+  created_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
 create table if not exists sessions (
-  id uuid primary key,
-  user_id uuid not null references users (id),
+  id text primary key,
+  user_id text not null references users (id),
   token_hash text not null unique,
-  expires_at timestamptz not null,
-  created_at timestamptz not null default now()
+  expires_at text not null,
+  created_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
 create table if not exists login_attempts (
   attempt_key text primary key,
   failed_count integer not null default 0,
-  locked_until timestamptz,
-  updated_at timestamptz not null default now()
+  locked_until text,
+  updated_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
 create table if not exists app_meta (

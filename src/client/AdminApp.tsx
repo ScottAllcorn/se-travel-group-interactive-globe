@@ -1,5 +1,3 @@
-"use client";
-
 import { FormEvent, useEffect, useState } from "react";
 
 type Customer = { id: string; display_name: string };

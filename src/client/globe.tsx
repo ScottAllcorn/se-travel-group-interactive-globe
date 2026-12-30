@@ -1,0 +1,37 @@
+import { StrictMode, useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import "@fontsource/manrope/400.css";
+import "@fontsource/manrope/500.css";
+import "@fontsource/manrope/600.css";
+import "../index.css";
+import { App } from "../App";
+
+function GlobeRoot() {
+  const [session, setSession] = useState<{
+    username: string;
+    role: "customer" | "admin";
+  } | null>(null);
+
+  useEffect(() => {
+    void fetch("/api/me", { cache: "no-store" }).then(async (response) => {
+      if (response.status === 401) {
+        window.location.href = "/login";
+        return;
+      }
+      const data = (await response.json()) as {
+        username: string;
+        role: "customer" | "admin";
+      };
+      setSession(data);
+    });
+  }, []);
+
+  if (!session) return null;
+  return <App username={session.username} role={session.role} />;
+}
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <GlobeRoot />
+  </StrictMode>,
+);
