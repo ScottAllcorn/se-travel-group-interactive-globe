@@ -328,8 +328,8 @@ function countryCandidates(
   const inlandStride = Math.max(1, Math.floor(samples.length / 8));
   for (let i = 0; i < samples.length; i += inlandStride) {
     const sample = samples[i];
-    for (const dLat of [0.35, 0.55, 0.8, 1.1, 1.45]) {
-      for (const dLon of [-0.9, -0.45, 0, 0.45, 0.9]) {
+    for (const dLat of [0.35, 0.55, 0.8, 1.1, 1.45, 1.8, 2.2]) {
+      for (const dLon of [-1.4, -0.9, -0.45, 0, 0.45, 0.9, 1.4]) {
         addCandidate(candidates, seen, country, sample.lon + dLon, sample.lat + dLat);
         addCandidate(candidates, seen, country, sample.lon + dLon, sample.lat - dLat);
       }

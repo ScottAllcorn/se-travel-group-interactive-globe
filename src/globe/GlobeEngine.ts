@@ -19,7 +19,9 @@ import { SatelliteLayer, viewSpanKm } from "./satellite";
 import { GlobeGestures, hitGlobeAt, projectWorld } from "./gestures";
 import { vectorToLonLat } from "./geo";
 
-const CRUISE_RIVER_CLEAR_DEG = 0.045;
+// Natural Earth approaches Regensburg and Budapest stay offset from the OSM
+// centerline by up to about 0.19 deg, so the close-zoom clip has to cover that.
+const CRUISE_RIVER_CLEAR_DEG = 0.22;
 
 function nearestCruiseDistance(lon: number, lat: number, cruise: LonLat[]): number {
   let min = Number.POSITIVE_INFINITY;
@@ -169,7 +171,9 @@ const SCENIC_DASH_PX = 6;
 const SCENIC_GAP_PX = 6;
 const DETAIL_DISTANCE = 2.05;
 const OUTLINE_RADIUS = 1.0032;
-const RIVER_RADIUS = 1.002;
+// Match the cruise route radius so the close-zoom river stays on the same
+// channel instead of projecting beside it.
+const RIVER_RADIUS = 1.0025;
 const OUTLINE_WIDTH = 1.45;
 const RIVER_WIDTH = 1.45;
 
@@ -386,9 +390,9 @@ export class GlobeEngine {
     return hit ? vectorToLonLat(hit) : null;
   }
 
-  projectSurface(lon: number, lat: number): { x: number; y: number } | null {
+  projectSurface(lon: number, lat: number, radius = 1): { x: number; y: number } | null {
     this.camera.updateMatrixWorld();
-    return projectWorld(this.camera, this.canvas, lonLatToVector3(lon, lat, 1));
+    return projectWorld(this.camera, this.canvas, lonLatToVector3(lon, lat, radius));
   }
 
   cameraDistance(): number {
@@ -755,8 +759,7 @@ export class GlobeEngine {
       };
     });
     const route: ScreenPoint[] = [];
-    const step = Math.max(1, Math.floor(this.tripRoute.length / 160));
-    for (let i = 0; i < this.tripRoute.length; i += step) {
+    for (let i = 0; i < this.tripRoute.length; i += 1) {
       const [lon, lat] = this.tripRoute[i];
       lonLatToVector3(lon, lat, ROUTE_RADIUS, this.world);
       if (this.world.clone().normalize().dot(cameraDir) <= 0.08) continue;

@@ -102,7 +102,12 @@ for (const viewport of viewports) {
   await page.fill("#username", "demo");
   await page.fill("#password", password);
   await page.click("button[type=submit]");
-  await page.waitForSelector(".country-label", { timeout: 15000 });
+  await page.waitForSelector(".flag-pin-button", { timeout: 20000 });
+  await page.waitForFunction(
+    () => document.querySelectorAll(".country-label").length >= 4,
+    null,
+    { timeout: 20000 },
+  );
   await page.waitForFunction(() => Boolean(document.querySelector("canvas")?.globeSurface));
   await page.waitForTimeout(900);
   const snapshot = await page.evaluate(async () => {
@@ -111,7 +116,7 @@ for (const viewport of viewports) {
     const surface = canvas.globeSurface;
     const trips = await fetch("/api/trips", { cache: "no-store" }).then((response) => response.json());
     const route = (trips.trips?.[0]?.route ?? [])
-      .map(([lon, lat]) => surface.project(lon, lat))
+      .map(([lon, lat]) => surface.project(lon, lat, 1.0025))
       .filter(Boolean)
       .map((point) => ({ x: point.x - stage.left, y: point.y - stage.top }));
     const countryLabels = [...document.querySelectorAll(".country-label")].map((node) => {

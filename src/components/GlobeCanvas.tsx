@@ -59,14 +59,14 @@ export function GlobeCanvas({
     const surface = canvas as HTMLCanvasElement & {
       globeSurface?: {
         pick: (clientX: number, clientY: number) => { lon: number; lat: number } | null;
-        project: (lon: number, lat: number) => { x: number; y: number } | null;
+        project: (lon: number, lat: number, radius?: number) => { x: number; y: number } | null;
         distance: () => number;
         inertia: () => boolean;
       };
     };
     surface.globeSurface = {
       pick: (clientX, clientY) => engine.pickSurface(clientX, clientY),
-      project: (lon, lat) => engine.projectSurface(lon, lat),
+      project: (lon, lat, radius) => engine.projectSurface(lon, lat, radius),
       distance: () => engine.cameraDistance(),
       inertia: () => engine.inertiaActive(),
     };

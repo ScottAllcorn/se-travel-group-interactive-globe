@@ -108,7 +108,7 @@ for (const viewport of viewports) {
     isMobile: viewport.touch,
   });
   const page = await context.newPage();
-  const client = viewport.touch ? await context.newCDPSession(page) : null;
+  const client = await context.newCDPSession(page);
   await login(page);
 
   const tapTarget = await page.evaluate(() => {
@@ -282,12 +282,41 @@ for (const viewport of viewports) {
       }
       await dispatchTouch(client, "touchEnd", []);
     } else {
-      await page.mouse.move(start.x, start.y);
-      await page.mouse.down();
+      // Drive the desktop flick through CDP so the release velocity stays
+      // above the inertia threshold even when close-zoom frames are slow.
+      await client.send("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        x: start.x,
+        y: start.y,
+        button: "left",
+        buttons: 0,
+      });
+      await client.send("Input.dispatchMouseEvent", {
+        type: "mousePressed",
+        x: start.x,
+        y: start.y,
+        button: "left",
+        buttons: 1,
+        clickCount: 1,
+      });
       for (let step = 1; step <= 6; step += 1) {
-        await page.mouse.move(start.x + step * 14, start.y);
+        await client.send("Input.dispatchMouseEvent", {
+          type: "mouseMoved",
+          x: start.x + step * 14,
+          y: start.y,
+          button: "left",
+          buttons: 1,
+        });
+        await page.waitForTimeout(16);
       }
-      await page.mouse.up();
+      await client.send("Input.dispatchMouseEvent", {
+        type: "mouseReleased",
+        x: start.x + 84,
+        y: start.y,
+        button: "left",
+        buttons: 0,
+        clickCount: 1,
+      });
     }
     await page.waitForTimeout(30);
     const coasting = await page.evaluate(() => document.querySelector("canvas").globeSurface.inertia());
