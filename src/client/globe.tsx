@@ -9,6 +9,14 @@ import "@fontsource/manrope/600.css";
 import "../index.css";
 import { App } from "../App";
 
+window.onerror = (message, source, lineno, colno, error) => {
+  console.error("globe onerror", message, source, lineno, colno, error);
+  return false;
+};
+window.addEventListener("unhandledrejection", (event) => {
+  console.error("globe rejection", event.reason);
+});
+
 function GlobeRoot() {
   const [session, setSession] = useState<{
     username: string;

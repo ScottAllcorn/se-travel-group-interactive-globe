@@ -1,9 +1,18 @@
 import { copyFile, mkdir } from "node:fs/promises";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
+
+function writeGeoVersions() {
+  const result = spawnSync(process.execPath, ["scripts/write-geo-versions.mjs"], { stdio: "inherit" });
+  if (result.status !== 0) throw new Error("Could not write geometry version hashes.");
+}
 
 export function viteStaticCopy() {
   return {
     name: "copy-geojson",
+    buildStart() {
+      writeGeoVersions();
+    },
     async closeBundle() {
       const destDir = path.resolve("dist/geo");
       await mkdir(destDir, { recursive: true });

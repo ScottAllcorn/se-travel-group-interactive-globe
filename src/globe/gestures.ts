@@ -78,13 +78,25 @@ export function projectWorld(
   canvas: HTMLCanvasElement,
   point: THREE.Vector3,
 ): { x: number; y: number } | null {
+  camera.updateMatrixWorld();
+  const view = point.clone().applyMatrix4(camera.matrixWorldInverse);
+  // Camera looks down -Z. Points on or behind the near plane divide by w <= 0
+  // and can project tens of thousands of pixels away.
+  if (!Number.isFinite(view.z) || view.z >= -camera.near) return null;
   const projected = point.clone().project(camera);
-  if (projected.z > 1) return null;
+  if (
+    !Number.isFinite(projected.x) ||
+    !Number.isFinite(projected.y) ||
+    !Number.isFinite(projected.z) ||
+    projected.z > 1
+  ) {
+    return null;
+  }
   const rect = canvas.getBoundingClientRect();
-  return {
-    x: rect.left + ((projected.x + 1) / 2) * rect.width,
-    y: rect.top + ((1 - projected.y) / 2) * rect.height,
-  };
+  const x = rect.left + ((projected.x + 1) / 2) * rect.width;
+  const y = rect.top + ((1 - projected.y) / 2) * rect.height;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  return { x, y };
 }
 
 export class GlobeGestures {

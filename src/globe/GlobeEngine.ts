@@ -15,6 +15,7 @@ import {
   type CountryCollection,
   type DetailTile,
 } from "./geo";
+import { geoUrl } from "./geoVersions";
 import { SatelliteLayer, viewSpanKm } from "./satellite";
 import { GlobeGestures, hitGlobeAt, projectWorld } from "./gestures";
 import { vectorToLonLat } from "./geo";
@@ -360,6 +361,7 @@ export type ProjectedMarker = {
 export type ScreenPoint = {
   x: number;
   y: number;
+  gap?: boolean;
 };
 
 export type ProjectedCountryCandidate = {
@@ -514,7 +516,7 @@ export class GlobeEngine {
     this.handlers.onReady?.();
     this.animate();
     try {
-      const response = await fetch("/geo/countries-50m.geojson");
+      const response = await fetch(geoUrl("/geo/countries-50m.geojson"));
       if (!response.ok) {
         throw new Error(`Country outlines failed to load (${response.status}).`);
       }
@@ -888,10 +890,45 @@ export class GlobeEngine {
     this.camera.position.copy(center).multiplyScalar(this.framedDistance);
     this.controls.target.set(0, 0, 0);
     this.controls.update();
+    this.camera.updateMatrixWorld();
+  }
+
+  private projectRoutePoint(lon: number, lat: number, width: number, height: number): ScreenPoint | null {
+    if (!Number.isFinite(lon) || !Number.isFinite(lat)) return null;
+    lonLatToVector3(lon, lat, ROUTE_RADIUS, this.world);
+    if (!Number.isFinite(this.world.x) || !Number.isFinite(this.world.y) || !Number.isFinite(this.world.z)) {
+      return null;
+    }
+    const cameraDistance = this.camera.position.length();
+    if (!Number.isFinite(cameraDistance) || cameraDistance <= 1) return null;
+    const cameraDir = this.camera.position.clone().normalize();
+    const facing = this.world.clone().normalize().dot(cameraDir);
+    // Back-hemisphere points are on the far side of the globe. Drop them so the
+    // screen polyline splits instead of bridging to the next visible point.
+    if (!(facing > 0.08)) return null;
+    const view = this.world.clone().applyMatrix4(this.camera.matrixWorldInverse);
+    // Camera looks down -Z. A point on or behind the near plane has w <= 0 after
+    // projection and can land tens of thousands of pixels away.
+    if (!Number.isFinite(view.z) || view.z >= -this.camera.near) return null;
+    this.projected.copy(this.world).project(this.camera);
+    if (
+      !Number.isFinite(this.projected.x) ||
+      !Number.isFinite(this.projected.y) ||
+      !Number.isFinite(this.projected.z) ||
+      this.projected.z > 1 ||
+      this.projected.z < -1
+    ) {
+      return null;
+    }
+    const x = (this.projected.x * 0.5 + 0.5) * width;
+    const y = (-this.projected.y * 0.5 + 0.5) * height;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 1e6 || Math.abs(y) > 1e6) return null;
+    return { x, y };
   }
 
   private emitMarkers(): void {
     if (!this.handlers.onMarkers) return;
+    this.camera.updateMatrixWorld();
     const width = this.canvas.clientWidth || 1;
     const height = this.canvas.clientHeight || 1;
     const cameraDir = this.camera.position.clone().normalize();
@@ -903,9 +940,15 @@ export class GlobeEngine {
     const markers = this.tripStops.map((stop) => {
       lonLatToVector3(stop.lon, stop.lat, MARKER_RADIUS, this.world);
       const facing = this.world.clone().normalize().dot(cameraDir) > 0.12;
+      const view = this.world.clone().applyMatrix4(this.camera.matrixWorldInverse);
       this.projected.copy(this.world).project(this.camera);
       const visible =
         facing &&
+        Number.isFinite(view.z) &&
+        view.z < -this.camera.near &&
+        Number.isFinite(this.projected.x) &&
+        Number.isFinite(this.projected.y) &&
+        Number.isFinite(this.projected.z) &&
         this.projected.z < 1 &&
         this.projected.x >= -1.15 &&
         this.projected.x <= 1.15 &&
@@ -922,16 +965,16 @@ export class GlobeEngine {
       };
     });
     const route: ScreenPoint[] = [];
+    let routeBroken = true;
     for (let i = 0; i < this.tripRoute.length; i += 1) {
       const [lon, lat] = this.tripRoute[i];
-      lonLatToVector3(lon, lat, ROUTE_RADIUS, this.world);
-      if (this.world.clone().normalize().dot(cameraDir) <= 0.08) continue;
-      this.projected.copy(this.world).project(this.camera);
-      if (this.projected.z > 1) continue;
-      route.push({
-        x: (this.projected.x * 0.5 + 0.5) * width,
-        y: (-this.projected.y * 0.5 + 0.5) * height,
-      });
+      const point = this.projectRoutePoint(lon, lat, width, height);
+      if (!point) {
+        routeBroken = true;
+        continue;
+      }
+      route.push(routeBroken ? { ...point, gap: true } : point);
+      routeBroken = false;
     }
     const countries = this.tripCountries.map((country) => {
       const framed = this.framedDistance > 0 ? this.framedDistance : 2.2;
@@ -950,9 +993,15 @@ export class GlobeEngine {
       const candidates = source.map((candidate) => {
         lonLatToVector3(candidate.lon, candidate.lat, MARKER_RADIUS, this.world);
         const facing = this.world.clone().normalize().dot(cameraDir) > 0.12;
+        const view = this.world.clone().applyMatrix4(this.camera.matrixWorldInverse);
         this.projected.copy(this.world).project(this.camera);
         const visible =
           facing &&
+          Number.isFinite(view.z) &&
+          view.z < -this.camera.near &&
+          Number.isFinite(this.projected.x) &&
+          Number.isFinite(this.projected.y) &&
+          Number.isFinite(this.projected.z) &&
           this.projected.z < 1 &&
           this.projected.x >= -1.05 &&
           this.projected.x <= 1.05 &&
@@ -1179,7 +1228,7 @@ export class GlobeEngine {
 
   private async loadDetailLayer(): Promise<void> {
     try {
-      const response = await fetch("/geo/danube-region-10m.json");
+      const response = await fetch(geoUrl("/geo/danube-region-10m.json"));
       if (!response.ok) {
         throw new Error(`Detail outlines failed to load (${response.status}).`);
       }

@@ -13,6 +13,7 @@ import type {
   ScreenPoint,
   TripOverlay,
 } from "./globe/GlobeEngine";
+import { nearbyRouteSegments, setRouteClip } from "./globe/routeIndex";
 
 type SourceLink = { name: string; url: string };
 
@@ -175,6 +176,7 @@ function leaderCrossesRoute(
   for (const i of nearbyRouteSegments(route, span)) {
     const a = route[i];
     const b = route[i + 1];
+    if (!a || !b || b.gap) continue;
     if (!segmentsIntersect(pinX, pinY, endX, endY, a.x, a.y, b.x, b.y)) continue;
     const midX = (a.x + b.x) / 2;
     const midY = (a.y + b.y) / 2;
@@ -196,53 +198,6 @@ function flagRect(marker: ProjectedMarker): Rect {
   };
 }
 
-const ROUTE_CELL = 36;
-const routeIndexCache = new WeakMap<ScreenPoint[], Map<string, number[]>>();
-
-function routeBuckets(route: ScreenPoint[]): Map<string, number[]> {
-  const cached = routeIndexCache.get(route);
-  if (cached) return cached;
-  const buckets = new Map<string, number[]>();
-  for (let i = 0; i < route.length - 1; i += 1) {
-    const a = route[i];
-    const b = route[i + 1];
-    const x0 = Math.floor(Math.min(a.x, b.x) / ROUTE_CELL);
-    const x1 = Math.floor(Math.max(a.x, b.x) / ROUTE_CELL);
-    const y0 = Math.floor(Math.min(a.y, b.y) / ROUTE_CELL);
-    const y1 = Math.floor(Math.max(a.y, b.y) / ROUTE_CELL);
-    for (let x = x0; x <= x1; x += 1) {
-      for (let y = y0; y <= y1; y += 1) {
-        const key = `${x},${y}`;
-        const bucket = buckets.get(key);
-        if (bucket) bucket.push(i);
-        else buckets.set(key, [i]);
-      }
-    }
-  }
-  routeIndexCache.set(route, buckets);
-  return buckets;
-}
-
-function nearbyRouteSegments(route: ScreenPoint[], rect: Rect): number[] {
-  const buckets = routeBuckets(route);
-  const x0 = Math.floor(rect.x / ROUTE_CELL);
-  const x1 = Math.floor((rect.x + rect.w) / ROUTE_CELL);
-  const y0 = Math.floor(rect.y / ROUTE_CELL);
-  const y1 = Math.floor((rect.y + rect.h) / ROUTE_CELL);
-  const seen = new Set<number>();
-  const hits: number[] = [];
-  for (let x = x0; x <= x1; x += 1) {
-    for (let y = y0; y <= y1; y += 1) {
-      for (const index of buckets.get(`${x},${y}`) ?? []) {
-        if (seen.has(index)) continue;
-        seen.add(index);
-        hits.push(index);
-      }
-    }
-  }
-  return hits;
-}
-
 function rectHitsRoute(rect: Rect, route: ScreenPoint[], pad = 10): boolean {
   const padded = { x: rect.x - pad, y: rect.y - pad, w: rect.w + pad * 2, h: rect.h + pad * 2 };
   const right = padded.x + padded.w;
@@ -250,6 +205,10 @@ function rectHitsRoute(rect: Rect, route: ScreenPoint[], pad = 10): boolean {
   for (const i of nearbyRouteSegments(route, padded)) {
     const a = route[i];
     const b = route[i + 1];
+    if (!a || !b || b.gap) continue;
+    if (!Number.isFinite(a.x) || !Number.isFinite(a.y) || !Number.isFinite(b.x) || !Number.isFinite(b.y)) {
+      continue;
+    }
     if (lineHitsRect(a.x, a.y, b.x, b.y, padded)) return true;
     if (a.x >= padded.x && a.x <= right && a.y >= padded.y && a.y <= bottom) return true;
   }
@@ -291,6 +250,7 @@ function layoutLabels(
   sizes: Map<string, LabelSize>,
   texts: Map<string, string>,
 ): Map<string, LabelLayout> {
+  setRouteClip(stageWidth, stageHeight);
   const compact = stageWidth < 760;
   const inset = compact ? 18 : 16;
   const placed: LabelLayout[] = [];
@@ -679,6 +639,7 @@ function reuseCountryLabels(
   sizes: Record<string, LabelSize>,
   route: ScreenPoint[],
 ): CountryLabelLayout[] | null {
+  setRouteClip(stageWidth, stageHeight);
   if (!atlas || cached.length === 0) return null;
   const canvas = globeCanvas();
   const project = canvas?.globeSurface?.project;
@@ -764,6 +725,7 @@ function layoutCountryLabels(
   sizes: Record<string, LabelSize>,
   route: ScreenPoint[],
 ): CountryLabelLayout[] {
+  setRouteClip(stageWidth, stageHeight);
   if (!atlas) return [];
   const compact = stageWidth < 760;
   const placed: CountryLabelLayout[] = [];
@@ -906,6 +868,7 @@ function stopLabelClear(
   inset: number,
   chrome: Rect[],
 ): boolean {
+  setRouteClip(stageWidth, stageHeight);
   if (
     rect.x < inset ||
     rect.y < inset ||
@@ -1075,6 +1038,13 @@ export function App({
     setError(null);
   }, []);
 
+  useEffect(() => {
+    if (!ready || !markers.some((marker) => marker.visible)) return;
+    if (performance.getEntriesByName("app-ready").length === 0) {
+      performance.mark("app-ready");
+    }
+  }, [ready, markers]);
+
   const handleError = useCallback((message: string) => {
     setError(message);
   }, []);
@@ -1094,18 +1064,24 @@ export function App({
   }, []);
 
   useEffect(() => {
+    if (!ready) return;
     let cancelled = false;
-    void loadCountryAtlas()
-      .then((next) => {
-        if (!cancelled) setAtlas(next);
-      })
-      .catch(() => {
-        if (!cancelled) setAtlas(null);
-      });
+    // Country polygons are only needed for labels. Load them after the first
+    // usable globe view so the 10m atlas does not sit on the cold-start path.
+    const frame = window.requestAnimationFrame(() => {
+      void loadCountryAtlas()
+        .then((next) => {
+          if (!cancelled) setAtlas(next);
+        })
+        .catch(() => {
+          if (!cancelled) setAtlas(null);
+        });
+    });
     return () => {
       cancelled = true;
+      window.cancelAnimationFrame(frame);
     };
-  }, []);
+  }, [ready]);
 
   useEffect(() => {
     if (role !== "admin") {

@@ -1,3 +1,5 @@
+import { geoUrl } from "./geoVersions.ts";
+
 export type LonLat = [number, number];
 
 type CountryPolygon = LonLat[][];
@@ -380,7 +382,7 @@ export function countriesAlongTrip(
 }
 
 export async function loadCountryAtlas(): Promise<CountryAtlas> {
-  const response = await fetch("/geo/countries-10m.json");
+  const response = await fetch(geoUrl("/geo/countries-10m.json"));
   if (!response.ok) {
     throw new Error(`Country polygons failed to load (${response.status}).`);
   }

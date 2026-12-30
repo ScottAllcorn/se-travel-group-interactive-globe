@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "build": "vite build",
+    "build": "node scripts/write-geo-versions.mjs && vite build",
     "dev": "npm run build && wrangler d1 migrations apply se-travel-group-globe --local && wrangler dev --local --ip 127.0.0.1 --port 8787",
     "preview": "npm run dev",
     "typecheck": "tsc --noEmit",
@@ -15,7 +15,9 @@
     "test:zoom": "node scripts/check-globe-zoom.mjs",
     "test:satellite": "node scripts/check-satellite.mjs",
     "test:firefox": "node scripts/check-firefox-smoke.mjs",
-    "test:flags": "node scripts/check-flag-hits.mjs"
+    "test:flags": "node scripts/check-flag-hits.mjs",
+    "test:route-buckets": "node --experimental-strip-types scripts/check-route-buckets.ts",
+    "test:cold-loads": "node scripts/check-cold-loads.mjs"
   },
   "dependencies": {
     "@fontsource/josefin-sans": "^5.2.8",

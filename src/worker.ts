@@ -105,6 +105,21 @@ async function serveAsset(env: Env, request: Request): Promise<Response> {
   return env.ASSETS.fetch(request);
 }
 
+function hashedAsset(pathname: string): boolean {
+  return /^\/assets\/.+-[A-Za-z0-9_-]+\.(js|css)$/.test(pathname);
+}
+
+async function serveCachedAsset(
+  env: Env,
+  request: Request,
+  cacheControl: string,
+): Promise<Response> {
+  const asset = await serveAsset(env, request);
+  const headers = new Headers(asset.headers);
+  headers.set("Cache-Control", cacheControl);
+  return new Response(asset.body, { status: asset.status, headers });
+}
+
 async function serveHtmlAsset(
   env: Env,
   request: Request,
@@ -270,7 +285,12 @@ export default {
       request.method === "GET"
     ) {
       const asset = await serveAsset(env, request);
-      const headers = noStore(asset.headers);
+      const headers = new Headers(asset.headers);
+      const version = url.searchParams.get("v") || "";
+      headers.set(
+        "Cache-Control",
+        /^[a-f0-9]{8,64}$/.test(version) ? "private, max-age=31536000, immutable" : "private, no-store",
+      );
       headers.set("content-type", "application/geo+json; charset=utf-8");
       return new Response(asset.body, { status: asset.status, headers });
     }
@@ -282,6 +302,10 @@ export default {
     if (pathname === "/admin" && request.method === "GET") {
       if (user.role !== "admin") return redirect("/");
       return serveHtmlAsset(env, request, "/admin.html");
+    }
+
+    if (hashedAsset(pathname) && request.method === "GET") {
+      return serveCachedAsset(env, request, "private, max-age=31536000, immutable");
     }
 
     return serveAsset(env, request);
