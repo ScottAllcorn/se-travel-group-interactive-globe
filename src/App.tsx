@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { GlobeCanvas } from "./components/GlobeCanvas";
 import {
   countriesAlongTrip,
+  countryContains,
   loadCountryAtlas,
   type CountryAtlas,
   type CountryLabelAnchor,
@@ -69,6 +70,8 @@ type LabelLayout = {
   labelH: number;
   leaderX: number;
   leaderY: number;
+  leaderStartX: number;
+  leaderStartY: number;
   visible: boolean;
   showLabels: boolean;
 };
@@ -76,6 +79,8 @@ type LabelLayout = {
 type CountryLabelLayout = {
   id: string;
   name: string;
+  lon: number;
+  lat: number;
   x: number;
   y: number;
   w: number;
@@ -216,6 +221,20 @@ function flagHeight(marker: ProjectedMarker): number {
   return marker.kind === "scenic" ? 48 : 36;
 }
 
+function leaderOrigin(
+  pinX: number,
+  pinY: number,
+  flagTop: number,
+  label: Rect,
+): ScreenPoint {
+  if (label.y >= pinY - 1) return { x: pinX, y: pinY };
+  if (label.y + label.h <= flagTop + 1) return { x: pinX, y: flagTop };
+  const mid = label.y + label.h / 2;
+  return mid >= (pinY + flagTop) / 2
+    ? { x: pinX, y: pinY }
+    : { x: pinX, y: flagTop };
+}
+
 function layoutLabels(
   markers: ProjectedMarker[],
   route: ScreenPoint[],
@@ -280,7 +299,8 @@ function layoutLabels(
 
       const scoreCandidate = (x: number, y: number) => {
         const rect = { x, y, w: labelWidth, h: labelHeight };
-        const anchor = nearestOnRect(marker.x, marker.y - height, rect);
+        const origin = leaderOrigin(marker.x, marker.y, marker.y - height, rect);
+        const anchor = nearestOnRect(origin.x, origin.y, rect);
         const dist = Math.hypot(
           x + labelWidth / 2 - marker.x,
           y + labelHeight / 2 - (marker.y - height / 2),
@@ -307,29 +327,35 @@ function layoutLabels(
           if (rectsOverlap(rect, otherRect, 3)) score += 500;
           if (
             segmentsIntersect(
-              marker.x,
-              marker.y - height,
+              origin.x,
+              origin.y,
               anchor.x,
               anchor.y,
-              other.pinX,
-              other.flagTop,
+              other.leaderStartX,
+              other.leaderStartY,
               other.leaderX,
               other.leaderY,
             )
           ) {
             score += 180;
           }
-          if (lineHitsRect(marker.x, marker.y - height, anchor.x, anchor.y, otherRect)) {
+          if (lineHitsRect(origin.x, origin.y, anchor.x, anchor.y, otherRect)) {
             score += 220;
           }
           if (
-            lineHitsRect(other.pinX, other.flagTop, other.leaderX, other.leaderY, rect)
+            lineHitsRect(
+              other.leaderStartX,
+              other.leaderStartY,
+              other.leaderX,
+              other.leaderY,
+              rect,
+            )
           ) {
             score += 220;
           }
         }
         if (rectHitsRoute(rect, route)) score += 220;
-        if (leaderCrossesRoute(marker.x, marker.y - height, anchor.x, anchor.y, route)) {
+        if (leaderCrossesRoute(origin.x, origin.y, anchor.x, anchor.y, route)) {
           score += 50;
         }
         return score;
@@ -354,7 +380,8 @@ function layoutLabels(
     }
 
     const rect = { x: labelX, y: labelY, w: labelWidth, h: labelHeight };
-    const anchor = nearestOnRect(marker.x, marker.y - height, rect);
+    const origin = leaderOrigin(marker.x, marker.y, marker.y - height, rect);
+    const anchor = nearestOnRect(origin.x, origin.y, rect);
     placed.push({
       id: marker.id,
       pinX: marker.x,
@@ -366,6 +393,8 @@ function layoutLabels(
       labelH: labelHeight,
       leaderX: anchor.x,
       leaderY: anchor.y,
+      leaderStartX: origin.x,
+      leaderStartY: origin.y,
       visible: true,
       showLabels: marker.showLabels,
     });
@@ -422,14 +451,23 @@ function layoutLabels(
       }
       entry.labelX = best.x;
       entry.labelY = best.y;
-      const anchor = nearestOnRect(marker.x, marker.y - flagHeight(marker), {
+      const rect = {
         x: entry.labelX,
         y: entry.labelY,
         w: entry.labelW,
         h: entry.labelH,
-      });
+      };
+      const origin = leaderOrigin(
+        marker.x,
+        marker.y,
+        marker.y - flagHeight(marker),
+        rect,
+      );
+      const anchor = nearestOnRect(origin.x, origin.y, rect);
       entry.leaderX = anchor.x;
       entry.leaderY = anchor.y;
+      entry.leaderStartX = origin.x;
+      entry.leaderStartY = origin.y;
     }
   }
 
@@ -442,7 +480,10 @@ function layoutCountryLabels(
   labels: Map<string, LabelLayout>,
   stageWidth: number,
   stageHeight: number,
+  atlas: CountryAtlas | null,
+  sizes: Record<string, LabelSize>,
 ): CountryLabelLayout[] {
+  if (!atlas) return [];
   const compact = stageWidth < 760;
   const placed: CountryLabelLayout[] = [];
   const occupied: Rect[] = [];
@@ -456,46 +497,56 @@ function layoutCountryLabels(
   }
 
   for (const country of countries) {
-    if (!country.visible || country.opacity < 0.05) continue;
+    if (country.opacity < 0.05) continue;
     const text = country.name.toUpperCase();
     const fontSize = compact ? Math.min(country.fontSize, 11) : country.fontSize;
     const tracking = compact ? 0.14 : 0.22;
-    const w = Math.ceil(text.length * fontSize * (0.82 + tracking) + 20);
-    const h = Math.ceil(fontSize + 8);
-    const edge = compact ? 30 : 22;
-    const offsets: [number, number][] = [];
-    const radius = compact ? 140 : 112;
-    const step = compact ? 10 : 14;
-    for (let dy = -radius; dy <= radius; dy += step) {
-      for (let dx = -radius; dx <= radius; dx += step) {
-        offsets.push([dx, dy]);
-      }
-    }
-    offsets.sort((a, b) => Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1]));
+    const measured = sizes[country.name];
+    const w = measured?.w ?? Math.ceil(text.length * fontSize * (0.72 + tracking) + 8);
+    const h = measured?.h ?? Math.ceil(fontSize + 6);
+    const edge = compact ? 12 : 16;
+    const bottomReserve = compact ? 92 : 64;
     let best: CountryLabelLayout | null = null;
     let bestScore = Number.POSITIVE_INFINITY;
-    for (const [dx, dy] of offsets) {
-      const bottomReserve = compact ? 92 : 64;
-      const x = clamp(country.x + dx, w / 2 + edge, stageWidth - w / 2 - edge);
-      const y = clamp(country.y + dy, h / 2 + 10, stageHeight - bottomReserve - h / 2);
-      const rect = { x: x - w / 2, y: y - h / 2, w, h };
-      let score = Math.hypot(dx, dy);
-      if (x + w / 2 > stageWidth - edge - 8) score += 48;
-      for (const other of occupied) {
-        if (rectsOverlap(rect, other, 4)) score += 800;
+    for (const candidate of country.candidates) {
+      if (!candidate.visible) continue;
+      if (!countryContains(atlas, country.name, candidate.lon, candidate.lat)) continue;
+      const rect = {
+        x: candidate.x - w / 2,
+        y: candidate.y - h / 2,
+        w,
+        h,
+      };
+      if (
+        rect.x < edge ||
+        rect.y < 10 ||
+        rect.x + rect.w > stageWidth - edge ||
+        rect.y + rect.h > stageHeight - bottomReserve
+      ) {
+        continue;
       }
-      for (const other of placed) {
-        if (rectsOverlap(rect, { x: other.x - other.w / 2, y: other.y - other.h / 2, w: other.w, h: other.h }, 6)) {
-          score += 800;
-        }
+      if (occupied.some((other) => rectsOverlap(rect, other, 2))) continue;
+      if (
+        placed.some((other) =>
+          rectsOverlap(
+            rect,
+            { x: other.x - other.w / 2, y: other.y - other.h / 2, w: other.w, h: other.h },
+            6,
+          ),
+        )
+      ) {
+        continue;
       }
+      const score = Math.hypot(candidate.x - country.x, candidate.y - country.y);
       if (score < bestScore) {
         bestScore = score;
         best = {
           id: country.id,
           name: country.name,
-          x,
-          y,
+          lon: candidate.lon,
+          lat: candidate.lat,
+          x: candidate.x,
+          y: candidate.y,
           w,
           h,
           opacity: country.opacity,
@@ -503,7 +554,7 @@ function layoutCountryLabels(
         };
       }
     }
-    if (!best || bestScore >= 800) continue;
+    if (!best) continue;
     placed.push(best);
     occupied.push({ x: best.x - best.w / 2, y: best.y - best.h / 2, w: best.w, h: best.h });
   }
@@ -527,6 +578,7 @@ export function App({
   const [countryPoints, setCountryPoints] = useState<ProjectedCountry[]>([]);
   const [atlas, setAtlas] = useState<CountryAtlas | null>(null);
   const [labelSizes, setLabelSizes] = useState<Record<string, LabelSize>>({});
+  const [countrySizes, setCountrySizes] = useState<Record<string, LabelSize>>({});
   const [measuredLeaders, setMeasuredLeaders] = useState<
     Record<string, { x1: number; y1: number; x2: number; y2: number }>
   >({});
@@ -645,8 +697,10 @@ export function App({
         laidOutMarkers,
         stageSize.width,
         stageSize.height,
+        atlas,
+        countrySizes,
       ),
-    [countryPoints, markers, laidOutMarkers, stageSize],
+    [countryPoints, markers, laidOutMarkers, stageSize, atlas, countrySizes],
   );
 
   useLayoutEffect(() => {
@@ -656,6 +710,16 @@ export function App({
     const nextLeaders: Record<string, { x1: number; y1: number; x2: number; y2: number }> = {};
     let sizesChanged = false;
     let leadersChanged = false;
+    const nextCountrySizes: Record<string, LabelSize> = {};
+    let countrySizesChanged = false;
+    for (const node of document.querySelectorAll<HTMLElement>("[data-country-measure]")) {
+      const name = node.getAttribute("data-country-measure");
+      if (!name) continue;
+      const size = { w: node.offsetWidth, h: node.offsetHeight };
+      nextCountrySizes[name] = size;
+      const previous = countrySizes[name];
+      if (!previous || previous.w !== size.w || previous.h !== size.h) countrySizesChanged = true;
+    }
     for (const [id, node] of labelNodes.current) {
       const size = { w: node.offsetWidth, h: node.offsetHeight };
       nextSizes[id] = size;
@@ -668,19 +732,21 @@ export function App({
       const flagRectBox = flag.getBoundingClientRect();
       const flagX = flagRectBox.left + flagRectBox.width / 2 - stageRect.left;
       const flagTop = flagRectBox.top - stageRect.top;
+      const flagBase = flagRectBox.bottom - stageRect.top;
       const rect = {
         x: labelRect.left - stageRect.left,
         y: labelRect.top - stageRect.top,
         w: labelRect.width,
         h: labelRect.height,
       };
-      const end = nearestOnRect(flagX, flagTop, rect);
-      nextLeaders[id] = { x1: flagX, y1: flagTop, x2: end.x, y2: end.y };
+      const origin = leaderOrigin(flagX, flagBase, flagTop, rect);
+      const end = nearestOnRect(origin.x, origin.y, rect);
+      nextLeaders[id] = { x1: origin.x, y1: origin.y, x2: end.x, y2: end.y };
       const previousLeader = measuredLeaders[id];
       if (
         !previousLeader ||
         Math.abs(previousLeader.x1 - flagX) > 0.4 ||
-        Math.abs(previousLeader.y1 - flagTop) > 0.4 ||
+        Math.abs(previousLeader.y1 - origin.y) > 0.4 ||
         Math.abs(previousLeader.x2 - end.x) > 0.4 ||
         Math.abs(previousLeader.y2 - end.y) > 0.4
       ) {
@@ -688,8 +754,9 @@ export function App({
       }
     }
     if (sizesChanged) setLabelSizes(nextSizes);
+    if (countrySizesChanged) setCountrySizes(nextCountrySizes);
     if (leadersChanged) setMeasuredLeaders(nextLeaders);
-  }, [laidOutMarkers, trip, stageSize, labelSizes, measuredLeaders]);
+  }, [laidOutMarkers, laidOutCountries, trip, stageSize, labelSizes, countrySizes, measuredLeaders]);
 
   const sampleLoaded = trips.some((entry) => entry.isSample);
   const openIndustries = industryItems(openStop?.about.industries);
@@ -711,8 +778,14 @@ export function App({
               const marker = laidOutMarkers.get(stop.id);
               if (!marker?.visible || !marker.showLabels) return null;
               const measured = measuredLeaders[stop.id];
-              const x1 = measured?.x1 ?? marker.pinX;
-              const y1 = measured?.y1 ?? marker.flagTop;
+              const origin = leaderOrigin(marker.pinX, marker.pinY, marker.flagTop, {
+                x: marker.labelX,
+                y: marker.labelY,
+                w: marker.labelW,
+                h: marker.labelH,
+              });
+              const x1 = measured?.x1 ?? origin.x;
+              const y1 = measured?.y1 ?? origin.y;
               const x2 = measured?.x2 ?? marker.leaderX;
               const y2 = measured?.y2 ?? marker.leaderY;
               const gap = Math.hypot(x2 - x1, y2 - y1);
@@ -730,11 +803,27 @@ export function App({
               );
             })}
           </svg>
+          <div className="country-measure" aria-hidden="true">
+            {countryPoints.map((country) => (
+              <span
+                key={`measure-${country.id}`}
+                data-country-measure={country.name}
+                style={{
+                  fontSize: stageSize.width < 760 ? Math.min(country.fontSize, 11) : country.fontSize,
+                  letterSpacing: stageSize.width < 760 ? "0.14em" : "0.22em",
+                }}
+              >
+                {country.name}
+              </span>
+            ))}
+          </div>
           {laidOutCountries.map((country) => (
             <div
               key={country.id}
               className="country-label"
               data-country={country.name}
+              data-lon={country.lon}
+              data-lat={country.lat}
               style={{
                 left: country.x,
                 top: country.y,

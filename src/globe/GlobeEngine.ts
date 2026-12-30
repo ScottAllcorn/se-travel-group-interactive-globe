@@ -165,7 +165,13 @@ export type TripOverlay = {
   route: LonLat[];
   segments: { style: string; coordinates: LonLat[] }[];
   stops: { id: string; lon: number; lat: number; kind?: string; sortOrder?: number }[];
-  countries?: { id: string; name: string; lon: number; lat: number }[];
+  countries?: {
+    id: string;
+    name: string;
+    lon: number;
+    lat: number;
+    candidates?: { lon: number; lat: number }[];
+  }[];
 };
 
 export type ProjectedMarker = {
@@ -183,14 +189,25 @@ export type ScreenPoint = {
   y: number;
 };
 
+export type ProjectedCountryCandidate = {
+  lon: number;
+  lat: number;
+  x: number;
+  y: number;
+  visible: boolean;
+};
+
 export type ProjectedCountry = {
   id: string;
   name: string;
+  lon: number;
+  lat: number;
   x: number;
   y: number;
   visible: boolean;
   opacity: number;
   fontSize: number;
+  candidates: ProjectedCountryCandidate[];
 };
 
 export type GlobeEngineHandlers = {
@@ -219,7 +236,13 @@ export class GlobeEngine {
   private fittedDistance = 5;
   private tripStops: { id: string; lon: number; lat: number; kind?: string; sortOrder?: number }[] = [];
   private tripRoute: LonLat[] = [];
-  private tripCountries: { id: string; name: string; lon: number; lat: number }[] = [];
+  private tripCountries: {
+    id: string;
+    name: string;
+    lon: number;
+    lat: number;
+    candidates?: { lon: number; lat: number }[];
+  }[] = [];
   private framedDirection: THREE.Vector3 | null = null;
   private framedDistance = 0;
   private readonly lineMaterials: LineMaterial[] = [];
@@ -686,34 +709,51 @@ export class GlobeEngine {
       });
     }
     const countries = this.tripCountries.map((country) => {
-      lonLatToVector3(country.lon, country.lat, MARKER_RADIUS, this.world);
-      const facing = this.world.clone().normalize().dot(cameraDir) > 0.12;
-      this.projected.copy(this.world).project(this.camera);
-      const visible =
-        facing &&
-        this.projected.z < 1 &&
-        this.projected.x >= -1.05 &&
-        this.projected.x <= 1.05 &&
-        this.projected.y >= -1.05 &&
-        this.projected.y <= 1.05;
       const framed = this.framedDistance > 0 ? this.framedDistance : 2.2;
       const zoom = framed / Math.max(cameraDistance, 0.2);
       const fontSize = Math.min(18, Math.max(10, 12.5 * Math.pow(zoom, 0.32)));
-      let opacity = 0.42;
+      let opacity = 0.58;
       if (!showLabels || cameraDistance > framed * 1.22) {
         const fadeStart = framed * 1.22;
         const fadeEnd = framed * 1.85;
         opacity *= Math.max(0, 1 - (cameraDistance - fadeStart) / (fadeEnd - fadeStart));
       }
       if (!showLabels && cameraDistance > framed * 1.28) opacity = 0;
+      const source = country.candidates?.length
+        ? country.candidates
+        : [{ lon: country.lon, lat: country.lat }];
+      const candidates = source.map((candidate) => {
+        lonLatToVector3(candidate.lon, candidate.lat, MARKER_RADIUS, this.world);
+        const facing = this.world.clone().normalize().dot(cameraDir) > 0.12;
+        this.projected.copy(this.world).project(this.camera);
+        const visible =
+          facing &&
+          this.projected.z < 1 &&
+          this.projected.x >= -1.05 &&
+          this.projected.x <= 1.05 &&
+          this.projected.y >= -1.05 &&
+          this.projected.y <= 1.05;
+        return {
+          lon: candidate.lon,
+          lat: candidate.lat,
+          x: (this.projected.x * 0.5 + 0.5) * width,
+          y: (-this.projected.y * 0.5 + 0.5) * height,
+          visible: visible && opacity > 0.04,
+        };
+      });
+      const primary =
+        candidates.find((candidate) => candidate.visible) ?? candidates[0];
       return {
         id: country.id,
         name: country.name,
-        x: (this.projected.x * 0.5 + 0.5) * width,
-        y: (-this.projected.y * 0.5 + 0.5) * height,
-        visible: visible && opacity > 0.04,
+        lon: primary?.lon ?? country.lon,
+        lat: primary?.lat ?? country.lat,
+        x: primary?.x ?? 0,
+        y: primary?.y ?? 0,
+        visible: Boolean(primary?.visible) && opacity > 0.04,
         opacity,
         fontSize,
+        candidates,
       };
     });
     this.handlers.onMarkers(markers, route, countries);

@@ -7,7 +7,9 @@
     "build": "vite build",
     "dev": "npm run build && wrangler d1 migrations apply se-travel-group-globe --local && wrangler dev --local --ip 127.0.0.1 --port 8787",
     "preview": "npm run dev",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:country-candidates": "node --experimental-strip-types scripts/check-country-candidates.ts",
+    "test:country-labels": "node scripts/check-country-labels.mjs"
   },
   "dependencies": {
     "@fontsource/josefin-sans": "^5.2.8",
