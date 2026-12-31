@@ -935,3 +935,330 @@ button {
     padding: 8px 20px 28px;
   }
 }
+
+@media (max-width: 600px), ((pointer: coarse) and (max-width: 700px)) {
+  .app-shell.is-phone {
+    --phone-header: calc(56px + env(safe-area-inset-top, 0px));
+    --phone-fab: 46px;
+    --phone-safe-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .app-shell.is-phone .globe-stage {
+    top: var(--phone-header);
+    right: 0;
+    bottom: 0;
+    left: 0;
+  }
+
+  .app-shell.is-phone .phone-header {
+    height: var(--phone-header);
+    padding: env(safe-area-inset-top, 0px) max(12px, env(safe-area-inset-right, 0px)) 0 max(12px, env(safe-area-inset-left, 0px));
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    background: #080808;
+    border-bottom: 1px solid rgba(243, 168, 79, 0.45);
+    pointer-events: none;
+  }
+
+  .app-shell.is-phone .phone-lockup {
+    height: 40px;
+    width: 112px;
+    flex: 0 0 auto;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+  }
+
+  .app-shell.is-phone .phone-greeting {
+    min-width: 0;
+    flex: 1 1 auto;
+    text-align: right;
+  }
+
+  .app-shell.is-phone .phone-greeting-line,
+  .app-shell.is-phone .phone-greeting-sub {
+    margin: 0;
+    color: #f7f7f7;
+    font-family: "Josefin Sans", "Manrope", sans-serif;
+    text-transform: none;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .app-shell.is-phone .phone-greeting-line {
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.2;
+  }
+
+  .app-shell.is-phone .phone-greeting-sub {
+    margin-top: 2px;
+    font-size: 11px;
+    font-style: italic;
+    font-weight: 400;
+    line-height: 1.2;
+    color: #f3f3f3;
+  }
+
+  .app-shell.is-phone .phone-lockup picture,
+  .app-shell.is-phone .phone-header .page-banner {
+    display: block;
+    width: auto;
+    height: 50px;
+    max-width: none;
+    margin: -4px 0 0 -6px;
+  }
+
+  .app-shell.is-phone .phone-fab {
+    position: absolute;
+    z-index: 6;
+    width: var(--phone-fab);
+    height: var(--phone-fab);
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+    border: 1px solid #f3a84f;
+    border-radius: 50%;
+    background: rgba(8, 8, 8, 0.88);
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    bottom: calc(20px + var(--phone-safe-bottom));
+  }
+
+  .app-shell.is-phone .phone-fab-info {
+    left: calc(16px + env(safe-area-inset-left, 0px));
+    font-family: "Josefin Sans", "Manrope", sans-serif;
+    font-size: 24px;
+    font-weight: 400;
+    line-height: 1;
+  }
+
+  .app-shell.is-phone .phone-fab-menu {
+    right: calc(16px + env(safe-area-inset-right, 0px));
+  }
+
+  .app-shell.is-phone .phone-fab-menu.is-open {
+    border-color: #ffffff;
+    font-size: 26px;
+    line-height: 1;
+  }
+
+  .app-shell.is-phone .phone-menu {
+    position: absolute;
+    right: calc(16px + env(safe-area-inset-right, 0px));
+    bottom: calc(78px + var(--phone-safe-bottom));
+    z-index: 7;
+    width: min(236px, calc(100% - 32px));
+    padding: 6px 0;
+    border: 1px solid #f3a84f;
+    border-radius: 14px;
+    background: rgba(8, 8, 8, 0.95);
+    font-family: "Josefin Sans", "Manrope", sans-serif;
+  }
+
+  .app-shell.is-phone .phone-menu button,
+  .app-shell.is-phone .phone-menu a,
+  .app-shell.is-phone .phone-menu-preview {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 44px;
+    margin: 0;
+    padding: 12px 18px;
+    border: 0;
+    border-top: 1px solid rgba(243, 168, 79, 0.22);
+    background: transparent;
+    color: #ffffff;
+    font: inherit;
+    font-size: 16px;
+    letter-spacing: 0.04em;
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+  }
+
+  .app-shell.is-phone .phone-menu > :first-child,
+  .app-shell.is-phone .phone-menu > button:first-child {
+    border-top: 0;
+  }
+
+  .app-shell.is-phone .phone-menu form {
+    margin: 0;
+  }
+
+  .app-shell.is-phone .phone-menu-preview {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .app-shell.is-phone .phone-menu-preview span {
+    color: #f3a84f;
+    font-size: 12px;
+  }
+
+  .app-shell.is-phone .phone-menu-preview select {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: #ffffff;
+    font: inherit;
+  }
+
+  .app-shell.is-phone .phone-toast {
+    position: absolute;
+    left: 50%;
+    bottom: calc(118px + var(--phone-safe-bottom));
+    z-index: 6;
+    margin: 0;
+    padding: 10px 18px;
+    border: 1px solid rgba(243, 168, 79, 0.7);
+    border-radius: 22px;
+    background: rgba(8, 8, 8, 0.86);
+    color: #ffffff;
+    font-family: "Josefin Sans", "Manrope", sans-serif;
+    font-size: 14px;
+    font-weight: 400;
+    letter-spacing: 0.04em;
+    text-align: center;
+    white-space: nowrap;
+    transform: translateX(-50%);
+    pointer-events: none;
+    animation: phone-toast-fade 3s ease forwards;
+  }
+
+  .app-shell.is-phone .map-attribution.is-phone {
+    left: calc(70px + env(safe-area-inset-left, 0px));
+    right: calc(70px + env(safe-area-inset-right, 0px));
+    bottom: calc(10px + var(--phone-safe-bottom));
+    max-width: none;
+    padding: 0;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.55);
+    font-family: "Josefin Sans", "Manrope", sans-serif;
+    font-size: 9px;
+    line-height: 1.25;
+    text-align: center;
+  }
+
+  .app-shell.is-phone .vacation-cta {
+    top: 48%;
+  }
+
+  .app-shell.is-phone .map-info-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 8;
+    background: rgba(8, 8, 8, 0.28);
+  }
+
+  .app-shell.is-phone .map-info-sheet {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    max-height: min(58vh, 480px);
+    overflow: auto;
+    padding: 12px 28px calc(28px + var(--phone-safe-bottom));
+    border-top: 1px solid #f3a84f;
+    border-radius: 26px 26px 0 0;
+    background: #080808;
+    color: #ffffff;
+    font-family: "Josefin Sans", "Manrope", sans-serif;
+  }
+
+  .app-shell.is-phone .map-info-grab {
+    width: 40px;
+    height: 4px;
+    margin: 0 auto 16px;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.35);
+  }
+
+  .app-shell.is-phone .map-info-sheet h2 {
+    margin: 0 0 8px;
+    color: #ffffff;
+    font-size: 22px;
+    font-weight: 400;
+    letter-spacing: 0.08em;
+    text-align: center;
+  }
+
+  .app-shell.is-phone .map-info-sample {
+    margin: 0 0 14px;
+    color: #f3a84f;
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    text-align: center;
+  }
+
+  .app-shell.is-phone .map-info-kicker {
+    margin: 0 0 10px;
+    color: #f3a84f;
+    font-size: 12px;
+    letter-spacing: 0.08em;
+  }
+
+  .app-shell.is-phone .map-info-legend {
+    display: grid;
+    gap: 8px;
+    margin-bottom: 16px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid rgba(243, 168, 79, 0.28);
+  }
+
+  .app-shell.is-phone .map-info-disclaimer {
+    margin: 0 0 16px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid rgba(243, 168, 79, 0.28);
+    color: rgba(255, 255, 255, 0.86);
+    font-size: 14px;
+    line-height: 1.5;
+  }
+
+  .app-shell.is-phone .map-info-credits p {
+    margin: 0 0 8px;
+    color: rgba(255, 255, 255, 0.7);
+    font-size: 13px;
+    line-height: 1.4;
+  }
+
+  .app-shell.is-phone .map-info-close {
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    margin-top: 8px;
+    border: 1px solid rgba(243, 168, 79, 0.55);
+    background: transparent;
+    color: #f3a84f;
+    font: inherit;
+    letter-spacing: 0.06em;
+    cursor: pointer;
+  }
+
+  .app-shell.is-phone .stop-sheet-backdrop {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .app-shell.is-phone .flag-name {
+    font-family: "Josefin Sans", "Manrope", sans-serif;
+  }
+}
+
+@keyframes phone-toast-fade {
+  0%,
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}

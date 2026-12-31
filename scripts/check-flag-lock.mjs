@@ -219,6 +219,21 @@ async function waitForInertia(page) {
   await page.waitForTimeout(80);
 }
 
+async function clickChrome(page, name) {
+  const direct = page.getByRole("button", { name });
+  if (await direct.isVisible().catch(() => false)) {
+    await direct.click();
+    return;
+  }
+  const menuFab = page.locator(".phone-fab-menu");
+  if (await menuFab.isVisible().catch(() => false)) {
+    if (!(await page.locator(".phone-menu").isVisible().catch(() => false))) {
+      await menuFab.click();
+    }
+    await page.getByRole("menuitem", { name }).click();
+  }
+}
+
 async function setView(page, mode) {
   const wantSatellite = mode === "satellite";
   for (let i = 0; i < 4; i += 1) {
@@ -227,8 +242,7 @@ async function setView(page, mode) {
     );
     if (satellite === wantSatellite) break;
     const label = wantSatellite ? "Satellite View" : "Map View";
-    const button = page.getByRole("button", { name: label });
-    if (await button.count()) await button.click();
+    await clickChrome(page, label);
     await page.waitForTimeout(350);
   }
   if (wantSatellite) {
@@ -851,7 +865,7 @@ for (const viewport of viewports) {
   await page.waitForTimeout(120);
 
     for (const mode of ["map", "satellite"].filter((entry) => !process.env.GLOBE_FLAG_LOCK_SCOTT_ONLY && (!process.env.GLOBE_FLAG_LOCK_MODE || entry === process.env.GLOBE_FLAG_LOCK_MODE))) {
-    await page.getByRole("button", { name: "Reset View" }).click();
+    await clickChrome(page, "Reset View");
     await page.waitForFunction(
       () => document.querySelector("[data-view-mode]")?.getAttribute("data-view-mode") === "world",
       null,
@@ -927,7 +941,7 @@ for (const viewport of viewports) {
   }
 
   if (!viewport.touch) {
-    await page.getByRole("button", { name: "Reset View" }).click();
+    await clickChrome(page, "Reset View");
     await page.waitForFunction(
       () => document.querySelector("[data-view-mode]")?.getAttribute("data-view-mode") === "world",
       null,

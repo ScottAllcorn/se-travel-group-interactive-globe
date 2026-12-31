@@ -29,6 +29,7 @@
     "test:flag-lock": "node scripts/check-flag-lock.mjs",
     "test:satellite-seams": "node scripts/check-satellite-seams.mjs",
     "test:footnote": "node scripts/check-footnote.mjs",
+    "test:mobile-layout": "node scripts/check-mobile-layout.mjs",
     "test:line-segments": "node --experimental-strip-types scripts/check-line-segments.ts",
     "test:live": "node scripts/run-live-tests.mjs"
   },

@@ -20,6 +20,7 @@ import {
   setRouteClip,
 } from "./globe/routeIndex";
 import { clusterFlags, clusterTripLabel, type FlagCluster } from "./globe/flagClusters";
+import { greetingFor } from "./core/greeting";
 
 type SourceLink = { name: string; url: string };
 
@@ -462,9 +463,27 @@ const CHROME_SELECTORS = [
   ".map-attribution",
 ];
 
+const PHONE_CHROME_SELECTORS = [
+  ".app-header",
+  ".phone-fab",
+  ".phone-menu",
+  ".phone-toast",
+  ".map-info-sheet",
+  ".map-attribution",
+];
+
+const PHONE_LAYOUT_QUERY =
+  "(max-width: 600px), ((pointer: coarse) and (max-width: 700px))";
+
+function phoneLayoutMatches(): boolean {
+  return typeof window !== "undefined" && window.matchMedia(PHONE_LAYOUT_QUERY).matches;
+}
+
 function chromeObstacles(stageLeft: number, stageTop: number): Rect[] {
   const obstacles: Rect[] = [];
-  for (const selector of CHROME_SELECTORS) {
+  const phone = document.querySelector(".app-shell")?.classList.contains("is-phone");
+  const selectors = phone ? [...CHROME_SELECTORS, ...PHONE_CHROME_SELECTORS] : CHROME_SELECTORS;
+  for (const selector of selectors) {
     for (const node of document.querySelectorAll(selector)) {
       const box = node.getBoundingClientRect();
       if (box.width < 1 || box.height < 1) continue;
@@ -557,54 +576,88 @@ function placeFixedCountryLabels(
   sizes: Record<string, LabelSize>,
   route: ScreenPoint[],
   clusters: { x: number; y: number; label: string; showName: boolean }[] = [],
+  stageHeight = 0,
 ): CountryLabelLayout[] {
   const compact = stageWidth < 760;
+  const phone = phoneLayoutMatches();
   const stage = document.querySelector(".globe-stage")?.getBoundingClientRect();
   const stageLeft = stage?.left ?? 0;
   const stageTop = stage?.top ?? 0;
   const chrome = chromeObstacles(stageLeft, stageTop);
   const placed: CountryLabelLayout[] = [];
   for (const country of countries) {
-    if (!country.visible) continue;
+    const nearPhone =
+      phone &&
+      country.x > -48 &&
+      country.x < stageWidth + 48 &&
+      country.y > -48 &&
+      country.y < (stageHeight || 0) + 48;
+    if (!country.visible && !nearPhone) continue;
     const { w, h, fontSize } = countryLabelSize(country, sizes, compact);
-    const rect = {
-      x: country.x - w / 2,
-      y: country.y - h / 2,
-      w,
-      h,
+    let x = country.x;
+    let y = country.y;
+    if (phone && stageHeight > 0) {
+      const pad = 8;
+      x = clamp(x, w / 2 + pad, stageWidth - w / 2 - pad);
+      y = clamp(y, h / 2 + pad, stageHeight - h / 2 - pad);
+    }
+    const collidesAt = (cx: number, cy: number) => {
+      const box = { x: cx - w / 2, y: cy - h / 2, w, h };
+      const hitsFlag = markers.some(
+        (marker) => marker.visible && overlapArea(box, inflateRect(flagRect(marker), 4)) > 0,
+      );
+      const hitsCluster = clusters.some((cluster) => {
+        const badge = { x: cluster.x - 22, y: cluster.y - 44, w: 44, h: 44 };
+        return overlapArea(box, inflateRect(badge, 4)) > 0;
+      });
+      const hitsStop = [...labels.values()].some(
+        (label) =>
+          label.showLabels &&
+          overlapArea(box, inflateRect({ x: label.labelX, y: label.labelY, w: label.labelW, h: label.labelH }, 4)) > 0,
+      );
+      const hitsOther = placed.some(
+        (other) => other.opacity > 0.05 && overlapArea(box, { x: other.x - other.w / 2, y: other.y - other.h / 2, w: other.w, h: other.h }) > 0,
+      );
+      return (
+        hitsFlag ||
+        hitsCluster ||
+        hitsStop ||
+        hitsOther ||
+        rectHitsRoute(box, route, 12) ||
+        hitsChrome(box, chrome)
+      );
     };
-    const hitsFlag = markers.some(
-      (marker) => marker.visible && overlapArea(rect, inflateRect(flagRect(marker), 4)) > 0,
-    );
-    const hitsCluster = clusters.some((cluster) => {
-      const badge = { x: cluster.x - 22, y: cluster.y - 44, w: 44, h: 44 };
-      return overlapArea(rect, inflateRect(badge, 4)) > 0;
-    });
-    const hitsStop = [...labels.values()].some(
-      (label) =>
-        label.showLabels &&
-        overlapArea(rect, inflateRect({ x: label.labelX, y: label.labelY, w: label.labelW, h: label.labelH }, 4)) > 0,
-    );
-    const hitsOther = placed.some(
-      (other) => other.opacity > 0.05 && overlapArea(rect, { x: other.x - other.w / 2, y: other.y - other.h / 2, w: other.w, h: other.h }) > 0,
-    );
-    const collide =
-      hitsFlag ||
-      hitsCluster ||
-      hitsStop ||
-      hitsOther ||
-      rectHitsRoute(rect, route, 12) ||
-      hitsChrome(rect, chrome);
+    let collide = collidesAt(x, y);
+    if (phone && collide && stageHeight > 0) {
+      const pad = 8;
+      const candidates = [
+        { x: x - w * 0.7, y },
+        { x, y: y + h + 10 },
+        { x, y: y - h - 10 },
+        { x: x - w * 0.7, y: y + h + 10 },
+        { x: x + w * 0.4, y: y + h + 10 },
+      ];
+      for (const candidate of candidates) {
+        const nx = clamp(candidate.x, w / 2 + pad, stageWidth - w / 2 - pad);
+        const ny = clamp(candidate.y, h / 2 + pad, stageHeight - h / 2 - pad);
+        if (!collidesAt(nx, ny)) {
+          x = nx;
+          y = ny;
+          collide = false;
+          break;
+        }
+      }
+    }
     placed.push({
       id: country.id,
       name: country.name,
       lon: country.lon,
       lat: country.lat,
-      x: country.x,
-      y: country.y,
+      x,
+      y,
       w,
       h,
-      opacity: collide ? 0 : country.opacity,
+      opacity: collide ? 0 : country.visible ? country.opacity : 0.72,
       fontSize,
     });
   }
@@ -613,10 +666,12 @@ function placeFixedCountryLabels(
 
 export function App({
   username,
+  displayName,
   role,
   satellite = false,
 }: {
   username?: string;
+  displayName?: string;
   role?: "customer" | "admin";
   satellite?: boolean;
 }) {
@@ -651,8 +706,20 @@ export function App({
   >({});
   const [openStopId, setOpenStopId] = useState<string | null>(null);
   const [stageSize, setStageSize] = useState({ width: 1440, height: 900 });
+  const [phoneLayout, setPhoneLayout] = useState(phoneLayoutMatches);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [namedStopId, setNamedStopId] = useState<string | null>(null);
+  const [phoneZoomedIn, setPhoneZoomedIn] = useState(false);
+  const [greetingNow, setGreetingNow] = useState(() => new Date());
+  const framedPhoneDistance = useRef(0);
   const labelNodes = useRef(new Map<string, HTMLElement>());
   const flagTapRef = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
+
+  const openStopFromFlag = (stopId: string) => {
+    setOpenStopId(stopId);
+    if (phoneLayout) setNamedStopId(stopId);
+  };
 
   const handleReady = useCallback(() => {
     setReady(true);
@@ -695,7 +762,13 @@ export function App({
 
   const handleView = useCallback((mode: "world" | "flying" | "trip" | "manual") => {
     setViewMode(mode);
-    if (mode === "world") setSatelliteHintDismissed(false);
+    if (mode === "world") {
+      setSatelliteHintDismissed(false);
+      framedPhoneDistance.current = 0;
+      setPhoneZoomedIn(false);
+      setNamedStopId(null);
+    }
+    if (mode === "trip") framedPhoneDistance.current = 0;
   }, []);
 
   useEffect(() => {
@@ -811,6 +884,57 @@ export function App({
     return () => observer.disconnect();
   }, []);
 
+  useEffect(() => {
+    const media = window.matchMedia(PHONE_LAYOUT_QUERY);
+    const update = () => setPhoneLayout(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+
+  useEffect(() => {
+    if (!phoneLayout) return;
+    const tick = () => setGreetingNow(new Date());
+    tick();
+    const timer = window.setInterval(tick, 30000);
+    return () => window.clearInterval(timer);
+  }, [phoneLayout]);
+
+  useEffect(() => {
+    if (!phoneLayout) {
+      setMenuOpen(false);
+      setInfoOpen(false);
+      setPhoneZoomedIn(false);
+      return;
+    }
+    if (viewMode !== "trip" && viewMode !== "manual") {
+      setPhoneZoomedIn(false);
+      return;
+    }
+    const canvas = document.querySelector("canvas") as
+      | (HTMLCanvasElement & { globeSurface?: { distance: () => number } })
+      | null;
+    const distance = canvas?.globeSurface?.distance?.() ?? 0;
+    if (!(distance > 0)) return;
+    if (viewMode === "trip" && framedPhoneDistance.current <= 0) {
+      framedPhoneDistance.current = distance;
+    }
+    const framed = framedPhoneDistance.current;
+    setPhoneZoomedIn(framed > 0 && distance < framed * 0.94);
+  }, [markers, phoneLayout, viewMode]);
+
+  useEffect(() => {
+    if (!phoneLayout) return;
+    const showToast =
+      satellite &&
+      (viewMode === "trip" || viewMode === "manual") &&
+      !imageryVisible &&
+      !satelliteHintDismissed;
+    if (!showToast) return;
+    const timer = window.setTimeout(() => setSatelliteHintDismissed(true), 3000);
+    return () => window.clearTimeout(timer);
+  }, [phoneLayout, satellite, viewMode, imageryVisible, satelliteHintDismissed]);
+
   const labelTexts = useMemo(() => {
     const texts = new Map<string, string>();
     for (const stop of trip?.stops ?? []) {
@@ -821,15 +945,16 @@ export function App({
 
   const clusteredView =
     markers.some((marker) => marker.clusterZoom) ||
-    markers.some((marker, index) =>
-      marker.visible &&
-      markers.some(
-        (other, otherIndex) =>
-          otherIndex > index &&
-          other.visible &&
-          Math.hypot(other.x - marker.x, other.y - marker.y) < 18,
-      ),
-    );
+    (!phoneLayout &&
+      markers.some((marker, index) =>
+        marker.visible &&
+        markers.some(
+          (other, otherIndex) =>
+            otherIndex > index &&
+            other.visible &&
+            Math.hypot(other.x - marker.x, other.y - marker.y) < 18,
+        ),
+      ));
 
   const flagGroups = useMemo(() => {
     if (!clusteredView) {
@@ -842,12 +967,18 @@ export function App({
   }, [markers, stageSize, clusteredView]);
 
   const layoutMarkers = useMemo(() => {
-    if (!clusteredView) return markers;
-    const singleIds = new Set(flagGroups.singles.map((marker) => marker.id));
-    return markers.map((marker) =>
-      singleIds.has(marker.id) ? marker : { ...marker, visible: false },
-    );
-  }, [clusteredView, flagGroups, markers]);
+    const source = !clusteredView
+      ? markers
+      : markers.map((marker) => {
+          const singleIds = new Set(flagGroups.singles.map((entry) => entry.id));
+          return singleIds.has(marker.id) ? marker : { ...marker, visible: false };
+        });
+    if (!phoneLayout) return source;
+    return source.map((marker) => ({
+      ...marker,
+      showLabels: phoneZoomedIn ? marker.showLabels : marker.id === namedStopId,
+    }));
+  }, [clusteredView, flagGroups, markers, phoneLayout, phoneZoomedIn, namedStopId]);
 
   const laidOutMarkers = useMemo(() => {
     if (viewMode === "flying") return pinOnlyLayout(layoutMarkers);
@@ -892,6 +1023,7 @@ export function App({
       countrySizes,
       routeScreen,
       clusters,
+      stageSize.height,
     );
   }, [
     countryPoints,
@@ -964,12 +1096,14 @@ export function App({
 
   const sampleLoaded = trips.some((entry) => entry.isSample);
   const openIndustries = industryItems(openStop?.about.industries);
+  const greeting = greetingFor(greetingNow, displayName || username || "");
 
   return (
     <div
-      className={`app-shell${imageryVisible ? " is-imagery" : ""}`}
+      className={`app-shell${imageryVisible ? " is-imagery" : ""}${phoneLayout ? " is-phone" : ""}`}
       data-app-ready={ready ? "true" : "false"}
       data-view-mode={viewMode}
+      data-phone-layout={phoneLayout ? "true" : "false"}
     >
       <div
         className="globe-stage"
@@ -995,7 +1129,7 @@ export function App({
           if (target.closest(".stop-sheet, a, select, input, label")) return;
           if (target.closest("button") && !target.closest(".flag-pin-button")) return;
           const stopId = stopIdForFlagTap(event.clientX, event.clientY);
-          if (stopId) setOpenStopId(stopId);
+          if (stopId) openStopFromFlag(stopId);
         }}
         onClickCapture={(event) => {
           const start = flagTapRef.current;
@@ -1008,7 +1142,7 @@ export function App({
           if (!stopId) return;
           event.preventDefault();
           event.stopPropagation();
-          setOpenStopId(stopId);
+          openStopFromFlag(stopId);
         }}
       >
         <GlobeCanvas
@@ -1108,13 +1242,17 @@ export function App({
                   data-stop-id={stop.id}
                   data-lon={stop.lon}
                   data-lat={stop.lat}
-                  onClick={() => setOpenStopId(stop.id)}
+                  onClick={() => openStopFromFlag(stop.id)}
                 >
                   <span className="flag-mast" aria-hidden="true">
                     <span className="flag-pole" />
                     <span className="flag-cloth" />
                   </span>
-                  {marker.showLabels && viewMode !== "flying" && !clusteredView ? (
+                  {(phoneLayout
+                    ? (phoneZoomedIn ? marker.showLabels : namedStopId === stop.id)
+                    : marker.showLabels) &&
+                  viewMode !== "flying" &&
+                  !clusteredView ? (
                     <span
                       className={`flag-name flag-label-button${stop.kind === "scenic" ? " is-scenic" : ""}`}
                       data-stop-label={stop.id}
@@ -1137,95 +1275,121 @@ export function App({
         </div>
       </div>
 
-      <header className="app-header">
-        <picture>
-          <source
-            srcSet="/se-travel-group-page-banner-primary-left-dark-solid.svg"
-            type="image/svg+xml"
-          />
-          <img
-            className="page-banner"
-            src="/se-travel-group-page-banner-primary-left-dark-solid-2400x300.png"
-            alt="SE Travel Group"
-            width={2400}
-            height={300}
-          />
-        </picture>
-        <h1>SE Travel Group Interactive Globe</h1>
-      </header>
+      {phoneLayout ? (
+        <header className="app-header phone-header">
+          <div className="phone-lockup">
+            <picture>
+              <source
+                srcSet="/se-travel-group-page-banner-primary-left-dark-solid.svg"
+                type="image/svg+xml"
+              />
+              <img
+                className="page-banner"
+                src="/se-travel-group-page-banner-primary-left-dark-solid-2400x300.png"
+                alt="SE Travel Group"
+                width={2400}
+                height={300}
+              />
+            </picture>
+          </div>
+          <div className="phone-greeting">
+            <p className="phone-greeting-line">{greeting.line1}</p>
+            <p className="phone-greeting-sub">{greeting.line2}</p>
+          </div>
+        </header>
+      ) : (
+        <header className="app-header">
+          <picture>
+            <source
+              srcSet="/se-travel-group-page-banner-primary-left-dark-solid.svg"
+              type="image/svg+xml"
+            />
+            <img
+              className="page-banner"
+              src="/se-travel-group-page-banner-primary-left-dark-solid-2400x300.png"
+              alt="SE Travel Group"
+              width={2400}
+              height={300}
+            />
+          </picture>
+          <h1>SE Travel Group Interactive Globe</h1>
+        </header>
+      )}
 
-      {sampleLoaded ? (
+      {!phoneLayout && sampleLoaded ? (
         <div className="sample-badge" role="status">
           Sample Data
         </div>
       ) : null}
 
-      {trip ? (
+      {!phoneLayout && trip ? (
         <div className="route-legend" aria-label="Map legend">
           <span className="legend-route">Route</span>
           <span className="legend-scenic">Scenic Sailing</span>
         </div>
       ) : null}
 
-      <div className="control-dock" role="toolbar" aria-label="Globe controls">
-        <button
-          type="button"
-          className="control-button"
-          onClick={() => {
-            setImageryMode("auto");
-            setResetToken((value) => value + 1);
-          }}
-        >
-          Reset View
-        </button>
-        {satellite ? (
+      {!phoneLayout ? (
+        <div className="control-dock" role="toolbar" aria-label="Globe controls">
           <button
             type="button"
-            className="control-button view-toggle"
+            className="control-button"
             onClick={() => {
-              setSatelliteHintDismissed(true);
-              setImageryMode(imageryVisible ? "map" : "satellite");
+              setImageryMode("auto");
+              setResetToken((value) => value + 1);
             }}
           >
-            {imageryVisible ? "Map View" : "Satellite View"}
+            Reset View
           </button>
-        ) : null}
-        <button
-          type="button"
-          className={`control-button${autoRotate ? " is-active" : ""}`}
-          aria-pressed={autoRotate}
-          onClick={() => setAutoRotate((value) => !value)}
-        >
-          {autoRotate ? "Auto-Rotate On" : "Auto-Rotate"}
-        </button>
-        {role === "admin" ? (
-          <label className="preview-customer">
-            <span>Preview Customer</span>
-            <select
-              value={previewCustomerId ?? ""}
-              onChange={(event) => setPreviewCustomerId(event.target.value || null)}
-              aria-label="Preview Customer"
+          {satellite ? (
+            <button
+              type="button"
+              className="control-button view-toggle"
+              onClick={() => {
+                setSatelliteHintDismissed(true);
+                setImageryMode(imageryVisible ? "map" : "satellite");
+              }}
             >
-              {previewCustomers.map((customer) => (
-                <option key={customer.id} value={customer.id}>
-                  {customer.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        ) : null}
-        {role === "admin" ? (
-          <a className="control-button" href="/admin">
-            Admin
-          </a>
-        ) : null}
-        <form method="post" action="/api/auth/logout">
-          <button type="submit" className="control-button">
-            Sign Out
+              {imageryVisible ? "Map View" : "Satellite View"}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className={`control-button${autoRotate ? " is-active" : ""}`}
+            aria-pressed={autoRotate}
+            onClick={() => setAutoRotate((value) => !value)}
+          >
+            {autoRotate ? "Auto-Rotate On" : "Auto-Rotate"}
           </button>
-        </form>
-      </div>
-      {username ? <p className="session-user">{username}</p> : null}
+          {role === "admin" ? (
+            <label className="preview-customer">
+              <span>Preview Customer</span>
+              <select
+                value={previewCustomerId ?? ""}
+                onChange={(event) => setPreviewCustomerId(event.target.value || null)}
+                aria-label="Preview Customer"
+              >
+                {previewCustomers.map((customer) => (
+                  <option key={customer.id} value={customer.id}>
+                    {customer.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+          {role === "admin" ? (
+            <a className="control-button" href="/admin">
+              Admin
+            </a>
+          ) : null}
+          <form method="post" action="/api/auth/logout">
+            <button type="submit" className="control-button">
+              Sign Out
+            </button>
+          </form>
+        </div>
+      ) : null}
+      {!phoneLayout && username ? <p className="session-user">{username}</p> : null}
 
       {trip && viewMode === "world" ? (
         <button
@@ -1240,16 +1404,179 @@ export function App({
       (viewMode === "trip" || viewMode === "manual") &&
       !imageryVisible &&
       !satelliteHintDismissed ? (
-        <p className="satellite-hint">Use Satellite View For Imagery</p>
+        phoneLayout ? (
+          <p className="phone-toast satellite-hint" role="status">
+            Use Satellite View For Imagery
+          </p>
+        ) : (
+          <p className="satellite-hint">Use Satellite View For Imagery</p>
+        )
       ) : null}
-      <p className="interaction-hint">Drag to rotate · Scroll or pinch to zoom</p>
-      <p className="map-attribution">
-        © OpenStreetMap contributors
-        {imageryVisible
-          ? " · Powered by Esri | Esri, Vantor, Earthstar Geographics, and the GIS User Community"
-          : ""}
+      {!phoneLayout ? (
+        <p className="interaction-hint">Drag to rotate · Scroll or pinch to zoom</p>
+      ) : null}
+      <p className={`map-attribution${phoneLayout ? " is-phone" : ""}`}>
+        {phoneLayout ? (
+          imageryVisible || imageryMode === "satellite" ? (
+            <>
+              © OpenStreetMap contributors
+              <br />
+              Powered by Esri | Esri, Vantor, Earthstar Geographics, and the GIS User Community
+            </>
+          ) : (
+            "© OpenStreetMap contributors"
+          )
+        ) : (
+          <>
+            © OpenStreetMap contributors
+            {imageryVisible
+              ? " · Powered by Esri | Esri, Vantor, Earthstar Geographics, and the GIS User Community"
+              : ""}
+          </>
+        )}
       </p>
-      {trip?.footnote ? <p className="trip-footnote">{trip.footnote}</p> : null}
+      {!phoneLayout && trip?.footnote ? <p className="trip-footnote">{trip.footnote}</p> : null}
+
+      {phoneLayout ? (
+        <>
+          {!infoOpen ? (
+            <>
+              <button
+                type="button"
+                className="phone-fab phone-fab-info"
+                aria-label="Map Information"
+                aria-expanded={infoOpen}
+                onClick={() => {
+                  setMenuOpen(false);
+                  setInfoOpen(true);
+                }}
+              >
+                i
+              </button>
+              <button
+                type="button"
+                className={`phone-fab phone-fab-menu${menuOpen ? " is-open" : ""}`}
+                aria-label={menuOpen ? "Close Menu" : "Open Menu"}
+                aria-expanded={menuOpen}
+                onClick={() => {
+                  setInfoOpen(false);
+                  setMenuOpen((value) => !value);
+                }}
+              >
+                {menuOpen ? (
+                  <span aria-hidden="true">×</span>
+                ) : (
+                  <svg width="18" height="12" viewBox="0 0 18 12" aria-hidden="true">
+                    <line x1="1" y1="1" x2="17" y2="1" stroke="#FFFFFF" strokeWidth="1.3" strokeLinecap="round" />
+                    <line x1="1" y1="6" x2="17" y2="6" stroke="#FFFFFF" strokeWidth="1.3" strokeLinecap="round" />
+                    <line x1="1" y1="11" x2="17" y2="11" stroke="#FFFFFF" strokeWidth="1.3" strokeLinecap="round" />
+                  </svg>
+                )}
+              </button>
+            </>
+          ) : null}
+          {menuOpen ? (
+            <div className="phone-menu" role="menu" aria-label="Globe Controls">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setImageryMode("auto");
+                  setResetToken((value) => value + 1);
+                  setNamedStopId(null);
+                  framedPhoneDistance.current = 0;
+                  setMenuOpen(false);
+                }}
+              >
+                Reset View
+              </button>
+              {satellite ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setSatelliteHintDismissed(true);
+                    setImageryMode(imageryVisible ? "map" : "satellite");
+                    setMenuOpen(false);
+                  }}
+                >
+                  {imageryVisible || imageryMode === "satellite" ? "Map View" : "Satellite View"}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                role="menuitem"
+                aria-pressed={autoRotate}
+                onClick={() => setAutoRotate((value) => !value)}
+              >
+                {autoRotate ? "Auto-Rotate On" : "Auto-Rotate"}
+              </button>
+              {role === "admin" ? (
+                <label className="phone-menu-preview">
+                  <span>Preview Customer</span>
+                  <select
+                    value={previewCustomerId ?? ""}
+                    onChange={(event) => setPreviewCustomerId(event.target.value || null)}
+                    aria-label="Preview Customer"
+                  >
+                    {previewCustomers.map((customer) => (
+                      <option key={customer.id} value={customer.id}>
+                        {customer.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              {role === "admin" ? (
+                <a role="menuitem" href="/admin">
+                  Admin
+                </a>
+              ) : null}
+              <form method="post" action="/api/auth/logout">
+                <button type="submit" role="menuitem">
+                  Sign Out
+                </button>
+              </form>
+            </div>
+          ) : null}
+          {infoOpen ? (
+            <div
+              className="map-info-backdrop"
+              onClick={() => setInfoOpen(false)}
+            >
+              <section
+                className="map-info-sheet"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="map-info-title"
+                onClick={(event) => event.stopPropagation()}
+              >
+                <div className="map-info-grab" aria-hidden="true" />
+                <h2 id="map-info-title">Map Information</h2>
+                {sampleLoaded ? <p className="map-info-sample">Sample Data</p> : null}
+                {trip ? (
+                  <div className="map-info-legend" aria-label="Map legend">
+                    <p className="map-info-kicker">Legend</p>
+                    <span className="legend-route">Route</span>
+                    <span className="legend-scenic">Scenic Sailing</span>
+                  </div>
+                ) : null}
+                {trip?.footnote ? <p className="map-info-disclaimer">{trip.footnote}</p> : null}
+                <div className="map-info-credits">
+                  <p className="map-info-kicker">Map Credits</p>
+                  <p>© OpenStreetMap contributors</p>
+                  {imageryVisible || imageryMode === "satellite" ? (
+                    <p>Powered by Esri | Esri, Vantor, Earthstar Geographics, and the GIS User Community</p>
+                  ) : null}
+                </div>
+                <button type="button" className="map-info-close" onClick={() => setInfoOpen(false)}>
+                  Close
+                </button>
+              </section>
+            </div>
+          ) : null}
+        </>
+      ) : null}
 
       {openStop ? (
         <div

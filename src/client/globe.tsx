@@ -20,6 +20,7 @@ window.addEventListener("unhandledrejection", (event) => {
 function GlobeRoot() {
   const [session, setSession] = useState<{
     username: string;
+    displayName: string;
     role: "customer" | "admin";
     satellite: boolean;
   } | null>(null);
@@ -33,10 +34,14 @@ function GlobeRoot() {
       const data = (await response.json()) as {
         username: string;
         role: "customer" | "admin";
+        customerName?: string | null;
         satellite?: boolean;
       };
       setSession({
         username: data.username,
+        displayName:
+          data.customerName?.trim() ||
+          data.username.replace(/^\w/, (letter) => letter.toUpperCase()),
         role: data.role,
         satellite: Boolean(data.satellite),
       });
@@ -44,7 +49,14 @@ function GlobeRoot() {
   }, []);
 
   if (!session) return null;
-  return <App username={session.username} role={session.role} satellite={session.satellite} />;
+  return (
+    <App
+      username={session.username}
+      displayName={session.displayName}
+      role={session.role}
+      satellite={session.satellite}
+    />
+  );
 }
 
 createRoot(document.getElementById("root")!).render(
