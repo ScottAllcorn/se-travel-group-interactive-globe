@@ -774,7 +774,10 @@ function placeFixedCountryLabels(
     // edge clamp would slide the label against the border while the globe moves.
     const x = country.x;
     const y = country.y;
-    const borders = bordersFor(country.name);
+    // Border projection walks every outline vertex. Desktop world names skip
+    // the border test, so that walk stays off unless a label can be hidden by it.
+    const checksBorder = phone || (!phone && viewSpanKm > 0 && viewSpanKm < 12000);
+    const borders = checksBorder ? bordersFor(country.name) : [];
     const collidesAt = (cx: number, cy: number) => {
       const box = { x: cx - w / 2, y: cy - h / 2, w, h };
       const hitsFlag = markers.some(
