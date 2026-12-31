@@ -37,7 +37,7 @@ npm run test:country-labels
 npm run test:gestures
 ```
 
-`test:flag-lock` requires each visible flag to stay under 2 px from the rendered route. `test:label-lock` requires each visible country label to stay under 2 px from its outline-radius anchor during drag and inertia. `test:frame-time` records drag, the coast after release, and wheel zoom in Map View and Satellite at 1440 px and 1024 px. No frame may exceed 50 ms, and p95 must stay under 20 ms. `test:gestures` covers the phone widths, including 390 px and a small phone at 360 px. Also check a 430 px phone view for flags, labels, and the trip framing.
+`test:flag-lock` requires each visible flag to stay under 2 px from the rendered route. `test:label-lock` requires each visible country label to stay under 2 px from its outline-radius anchor during drag and inertia. `test:frame-time` records drag, the coast after release, and wheel zoom in Map View and Satellite at 1440 px and 1024 px. Under headless software GL it requires 0 long tasks during drag and during wheel zoom, a max frame at most 2.5 times the idle-globe p95 frame time from the same run, and p95 at most 1.5 times that idle frame time. On real hardware the targets stay 50 ms for the slowest frame and 20 ms for p95. `test:gestures` covers the phone widths, including 390 px and a small phone at 360 px. Also check a 430 px phone view for flags, labels, and the trip framing.
 
 ## Seed, Deploy, And Sample Removal
 

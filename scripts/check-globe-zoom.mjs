@@ -59,12 +59,15 @@ async function altitude(page) {
 }
 
 async function waitZoomSettle(page) {
+  // Zoom easing lasts 160 ms. A slow frame can leave the altitude unchanged
+  // for one poll, so the settle waits out the ease before treating a pause as done.
+  const started = Date.now();
   await page.waitForTimeout(200);
   let previous = await altitude(page);
-  for (let step = 0; step < 12; step += 1) {
+  for (let step = 0; step < 16; step += 1) {
     await page.waitForTimeout(50);
     const next = await altitude(page);
-    if (Math.abs(next - previous) < 1e-5) return;
+    if (Date.now() - started >= 450 && Math.abs(next - previous) < 1e-5) return;
     previous = next;
   }
 }

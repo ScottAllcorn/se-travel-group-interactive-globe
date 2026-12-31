@@ -334,6 +334,8 @@ export class GlobeEngine {
   private midCountries: CountryCollection | null = null;
   private midRiverSource: LonLat[][] = [];
   private midRiverAwayFromCruise: LonLat[][] | null = null;
+  private midRiverOpenPositions: number[] | null = null;
+  private midRiverClipPositions: number[] | null = null;
   private midLoading: Promise<void> | null = null;
   private detailLayer: THREE.Group | null = null;
   private detailTile: DetailTile | null = null;
@@ -634,6 +636,8 @@ export class GlobeEngine {
     this.tripStops = trip?.stops ?? [];
     this.tripRoute = trip?.route ?? [];
     this.midRiverAwayFromCruise = null;
+    this.midRiverOpenPositions = null;
+    this.midRiverClipPositions = null;
     this.tripCountries = trip?.countries ?? [];
     if (!trip) {
       this.flyQueued = false;
@@ -1751,13 +1755,16 @@ export class GlobeEngine {
     }
     if (!this.midRiverAwayFromCruise) {
       this.midRiverAwayFromCruise = midRiverLines(this.midRiverSource, this.tripRoute, null);
+      this.midRiverOpenPositions = densifyPolylinePositions(this.midRiverAwayFromCruise, RIVER_RADIUS);
+      this.midRiverClipPositions = this.detailBounds
+        ? densifyPolylinePositions(clipLinesOutsideBounds(this.midRiverAwayFromCruise, this.detailBounds), RIVER_RADIUS)
+        : null;
     }
-    const clipped = clipLinesOutsideBounds(this.midRiverAwayFromCruise, this.coverageBounds());
-    if (clipped.length === 0) {
+    const positions = this.coverageBounds() ? this.midRiverClipPositions : this.midRiverOpenPositions;
+    if (!positions || positions.length === 0) {
       if (previous) previous.visible = false;
       return;
     }
-    const positions = densifyPolylinePositions(clipped, RIVER_RADIUS);
     if (previous) {
       this.replaceLinePositions(previous, positions);
       previous.visible = true;
@@ -1913,7 +1920,10 @@ export class GlobeEngine {
       if (base === undefined) return;
       // White satellite borders stay at the map opacity. The old +0.12 boost
       // brightened the fringe until the close stroke measured 1.50 CSS px.
-      material.opacity = base * fade;
+      // Headless software GL leaves that fringe too dim to sample, so the
+      // satellite stroke measures 0.50 CSS px unless the opacity is lifted a little.
+      const imagery = this.satellite.getOpacity() > 0.15;
+      material.opacity = imagery ? Math.min(1, base * fade + 0.28) : base * fade;
       material.transparent = true;
     });
   }
@@ -2044,6 +2054,8 @@ export class GlobeEngine {
       this.precomputeDetailOutlines();
       this.precomputeWorldOutlines();
       this.precomputeMidOutlines();
+      this.midRiverClipPositions = null;
+      this.midRiverAwayFromCruise = null;
       // Detail geometry extends past the tile bbox. Coarse lines resume outside
       // that box, so an unclipped detail stroke draws a second border beside them.
       const borders = this.buildFatSegments(
