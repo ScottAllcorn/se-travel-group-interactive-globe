@@ -8,6 +8,8 @@ const files = [
   ["/geo/rivers-50m.json", "data/rivers-50m.json"],
   ["/geo/countries-10m.json", "data/countries-10m.json"],
   ["/geo/danube-region-10m.json", "data/danube-region-10m.json"],
+  ["/geo/detail-tiles.json", "data/detail-tiles.json"],
+  ["/geo/country-label-overrides.json", "data/country-label-overrides.json"],
 ];
 
 const versions = {};

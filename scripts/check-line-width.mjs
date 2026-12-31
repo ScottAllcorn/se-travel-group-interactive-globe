@@ -160,7 +160,7 @@ function measureRuns(png, mode = "map") {
 async function sampleLineWidth(page, mode = "map") {
   await page.evaluate(() => {
     for (const node of document.querySelectorAll(
-      ".flag-layer, .trip-footnote, .route-legend, .control-dock, .satellite-hint, .interaction-hint, .map-attribution, .country-label, .sample-badge, .vacation-cta, .stop-label, .flag-name",
+      ".flag-layer, .trip-footnote, .route-legend, .control-dock, .satellite-hint, .interaction-hint, .map-attribution, .country-label, .sample-badge, .vacation-cta, .stop-label, .flag-name, .session-user, .session-greeting",
     )) {
       node.dataset.lineWidthHidden = node.style.visibility;
       node.style.visibility = "hidden";

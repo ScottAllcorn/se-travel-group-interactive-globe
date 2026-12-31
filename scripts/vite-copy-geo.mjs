@@ -40,6 +40,14 @@ export function viteStaticCopy() {
         path.resolve("data/countries-10m.json"),
         path.join(destDir, "countries-10m.json"),
       );
+      await copyFile(
+        path.resolve("data/detail-tiles.json"),
+        path.join(destDir, "detail-tiles.json"),
+      );
+      await copyFile(
+        path.resolve("data/country-label-overrides.json"),
+        path.join(destDir, "country-label-overrides.json"),
+      );
     },
   };
 }

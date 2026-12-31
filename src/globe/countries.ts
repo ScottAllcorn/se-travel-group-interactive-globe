@@ -2,7 +2,7 @@ import { geoUrl } from "./geoVersions.ts";
 
 export type LonLat = [number, number];
 
-type CountryPolygon = LonLat[][];
+export type CountryPolygon = LonLat[][];
 
 export type CountryShape = {
   name: string;
@@ -10,9 +10,17 @@ export type CountryShape = {
   polygons: CountryPolygon[];
 };
 
+export type CountryLabelOverride = {
+  lon?: number;
+  lat?: number;
+  phoneLon?: number;
+  phoneLat?: number;
+};
+
 export type CountryAtlas = {
   source: string;
   countries: CountryShape[];
+  labelOverrides?: Record<string, CountryLabelOverride>;
 };
 
 export type CountryCandidate = {
@@ -25,6 +33,7 @@ export type CountryLabelAnchor = {
   name: string;
   lon: number;
   lat: number;
+  role: "route" | "neighbor";
   candidates: CountryCandidate[];
 };
 
@@ -249,60 +258,145 @@ export function borderDistanceKm(atlas: CountryAtlas, name: string, lon: number,
   return degrees * Math.max(kmPerDeg, 40);
 }
 
+function polygonVertexKeys(polygon: CountryPolygon): Set<string> {
+  const keys = new Set<string>();
+  for (const ring of polygon) {
+    for (const [lon, lat] of ring) keys.add(`${lon.toFixed(4)},${lat.toFixed(4)}`);
+  }
+  return keys;
+}
+
+function polygonAt(country: CountryShape, lon: number, lat: number): CountryPolygon | null {
+  return country.polygons.find((polygon) => pointInPolygon(lon, lat, polygon)) ?? null;
+}
+
+function sharesLandBorder(left: Set<string>, right: Set<string>): boolean {
+  const [small, large] = left.size < right.size ? [left, right] : [right, left];
+  let shared = 0;
+  for (const key of small) {
+    if (!large.has(key)) continue;
+    shared += 1;
+    if (shared >= 2) return true;
+  }
+  return false;
+}
+
+function labelAnchor(
+  atlas: CountryAtlas,
+  country: CountryShape,
+  polygon: CountryPolygon | null = largestPolygon(country),
+): { lon: number; lat: number } | null {
+  const pole = polygon ? poleOfInaccessibility(polygon) : null;
+  if (!pole || !contains(country, pole[0], pole[1])) return null;
+  const override = atlas.labelOverrides?.[country.name];
+  if (
+    override &&
+    override.lon !== undefined &&
+    override.lat !== undefined &&
+    contains(country, override.lon, override.lat)
+  ) {
+    return { lon: override.lon, lat: override.lat };
+  }
+  return { lon: pole[0], lat: pole[1] };
+}
+
+export function applyPhoneLabelAnchors(
+  atlas: CountryAtlas,
+  anchors: CountryLabelAnchor[],
+): CountryLabelAnchor[] {
+  return anchors.map((anchor) => {
+    const override = atlas.labelOverrides?.[anchor.name];
+    if (override?.phoneLon === undefined || override.phoneLat === undefined) return anchor;
+    const country = atlas.countries.find((entry) => entry.name === anchor.name);
+    if (!country || !contains(country, override.phoneLon, override.phoneLat)) return anchor;
+    return {
+      ...anchor,
+      lon: override.phoneLon,
+      lat: override.phoneLat,
+      candidates: [{ lon: override.phoneLon, lat: override.phoneLat }],
+    };
+  });
+}
+
+function countryLabel(
+  country: CountryShape,
+  anchor: { lon: number; lat: number },
+  role: "route" | "neighbor",
+): CountryLabelAnchor {
+  return {
+    id: country.name.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+    name: country.name,
+    lon: anchor.lon,
+    lat: anchor.lat,
+    role,
+    candidates: [{ lon: anchor.lon, lat: anchor.lat }],
+  };
+}
+
+export function neighborCountries(
+  atlas: CountryAtlas,
+  routePolygons: { name: string; polygon: CountryPolygon }[],
+): CountryShape[] {
+  const routeNames = new Set(routePolygons.map((entry) => entry.name));
+  const routeKeys = routePolygons.map((entry) => polygonVertexKeys(entry.polygon));
+  const neighbors: CountryShape[] = [];
+  for (const country of atlas.countries) {
+    if (routeNames.has(country.name)) continue;
+    const keys = country.polygons.map((polygon) => polygonVertexKeys(polygon));
+    if (routeKeys.some((routeKey) => keys.some((key) => sharesLandBorder(routeKey, key)))) {
+      neighbors.push(country);
+    }
+  }
+  neighbors.sort((left, right) => left.name.localeCompare(right.name));
+  return neighbors;
+}
+
 export function countriesAlongTrip(
   atlas: CountryAtlas,
   route: LonLat[],
   stops: LonLat[],
 ): CountryLabelAnchor[] {
   const samples = densifyRoute(route, stops);
-  const hits = new Map<string, CountryShape>();
+  const hits = new Map<string, { country: CountryShape; polygons: CountryPolygon[] }>();
 
   for (const sample of samples) {
     const country = countryAt(atlas, sample.lon, sample.lat);
-    if (!country || hits.has(country.name)) continue;
-    hits.set(country.name, country);
+    if (!country) continue;
+    const polygon = polygonAt(country, sample.lon, sample.lat);
+    if (!polygon) continue;
+    const hit = hits.get(country.name) ?? { country, polygons: [] };
+    if (!hit.polygons.includes(polygon)) hit.polygons.push(polygon);
+    hits.set(country.name, hit);
   }
 
   const labels: CountryLabelAnchor[] = [];
-  for (const country of hits.values()) {
-    const polygon = largestPolygon(country);
-    const pole = polygon ? poleOfInaccessibility(polygon) : null;
-    if (!pole || !contains(country, pole[0], pole[1])) continue;
-    const anchor = nudgeLabelAnchor(atlas, country.name, pole[0], pole[1]);
-    labels.push({
-      id: country.name.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
-      name: country.name,
-      lon: anchor.lon,
-      lat: anchor.lat,
-      candidates: [{ lon: anchor.lon, lat: anchor.lat }],
-    });
+  const touched: { name: string; polygon: CountryPolygon }[] = [];
+  for (const hit of hits.values()) {
+    const polygon = hit.polygons.slice().sort((left, right) => ringArea(right[0] ?? []) - ringArea(left[0] ?? []))[0] ?? null;
+    const anchor = labelAnchor(atlas, hit.country, polygon);
+    if (!anchor) continue;
+    labels.push(countryLabel(hit.country, anchor, "route"));
+    for (const routePolygon of hit.polygons) touched.push({ name: hit.country.name, polygon: routePolygon });
+  }
+  for (const country of neighborCountries(atlas, touched)) {
+    const anchor = labelAnchor(atlas, country);
+    if (!anchor) continue;
+    labels.push(countryLabel(country, anchor, "neighbor"));
   }
   return labels;
 }
 
-function nudgeLabelAnchor(
-  atlas: CountryAtlas,
-  name: string,
-  lon: number,
-  lat: number,
-): { lon: number; lat: number } {
-  // Slovakia's pole sits just under the northern border, so the label box
-  // meets that border at mid zoom. Step south while the point stays inland.
-  if (name !== "Slovakia") return { lon, lat };
-  let best = { lon, lat };
-  for (let step = 1; step <= 8; step += 1) {
-    const nextLat = lat - step * 0.02;
-    if (!countryContains(atlas, name, lon, nextLat)) break;
-    if (borderDistanceKm(atlas, name, lon, nextLat) < 40) break;
-    best = { lon, lat: nextLat };
-  }
-  return best;
-}
-
 export async function loadCountryAtlas(): Promise<CountryAtlas> {
-  const response = await fetch(geoUrl("/geo/countries-10m.json"));
+  const [response, overrideResponse] = await Promise.all([
+    fetch(geoUrl("/geo/countries-10m.json")),
+    fetch(geoUrl("/geo/country-label-overrides.json")),
+  ]);
   if (!response.ok) {
     throw new Error(`Country polygons failed to load (${response.status}).`);
   }
-  return (await response.json()) as CountryAtlas;
+  const atlas = (await response.json()) as CountryAtlas;
+  if (overrideResponse.ok) {
+    atlas.labelOverrides = (await overrideResponse.json()) as Record<string, CountryLabelOverride>;
+  }
+  return atlas;
 }

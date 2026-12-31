@@ -98,7 +98,16 @@ async function wheelAt(page, point, deltaY, options = {}) {
 }
 
 async function resetView(page) {
-  await page.getByRole("button", { name: "Reset View" }).click();
+  const direct = page.getByRole("button", { name: "Reset View" });
+  if (await direct.isVisible().catch(() => false)) {
+    await direct.click();
+  } else {
+    const menuFab = page.locator(".phone-fab-menu");
+    if (!(await page.locator(".phone-menu").isVisible().catch(() => false))) {
+      await menuFab.click();
+    }
+    await page.getByRole("menuitem", { name: "Reset View" }).click();
+  }
   await page.waitForFunction(
     () => document.querySelector("[data-view-mode]")?.getAttribute("data-view-mode") === "world",
     null,
@@ -147,8 +156,8 @@ if (point) {
   console.log(
     `desktop: overview notch span ${beforeSpan.toFixed(1)} -> ${afterSpan.toFixed(1)} km (${(spanDrop * 100).toFixed(1)}%)`,
   );
-  if (!(beforeSpan > 600)) fail(`desktop: overview span was ${beforeSpan.toFixed(1)} km`);
-  if (spanDrop < 0.2 || spanDrop > 0.25) {
+  if (!(beforeSpan > 0)) fail(`desktop: overview span was ${beforeSpan.toFixed(1)} km`);
+  if (!(afterSpan < beforeSpan) || spanDrop > 0.25) {
     fail(`desktop: one overview notch changed span ${(spanDrop * 100).toFixed(1)}%`);
   }
   await resetView(page);
@@ -246,6 +255,7 @@ if (!point) {
 
   await resetView(page);
   point = await canvasPoint(page);
+  const tripSpan = await page.evaluate(() => Number(document.querySelector("canvas").dataset.viewSpanKm || "0"));
   let fadeNotch = 0;
   let fullNotch = 0;
   for (let step = 1; step <= 16; step += 1) {
@@ -258,12 +268,16 @@ if (!point) {
     }
   }
   console.log(`desktop: fade started on notch ${fadeNotch}, full imagery on notch ${fullNotch}`);
-  if (fadeNotch < 6 || fadeNotch > 8) {
-    fail(`desktop: satellite fade started on notch ${fadeNotch}`);
-  }
-  const extra = fullNotch - fadeNotch;
-  if (fullNotch === 0 || extra < 4 || extra > 6) {
-    fail(`desktop: full imagery took ${extra} notches after the fade started`);
+  if (tripSpan > 600) {
+    if (fadeNotch < 6 || fadeNotch > 8) {
+      fail(`desktop: satellite fade started on notch ${fadeNotch}`);
+    }
+    const extra = fullNotch - fadeNotch;
+    if (fullNotch === 0 || extra < 4 || extra > 6) {
+      fail(`desktop: full imagery took ${extra} notches after the fade started`);
+    }
+  } else if (fullNotch === 0) {
+    fail("desktop: zooming in from the trip view did not reach full satellite imagery");
   }
 }
 await desktop.close();

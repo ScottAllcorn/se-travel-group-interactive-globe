@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
@@ -11,10 +11,20 @@ const TILE = "/api/tiles/imagery/4/5/8";
 
 function readSecret(name) {
   if (process.env[name]) return process.env[name];
-  const text = readFileSync(new URL("../.dev.vars", import.meta.url), "utf8");
-  const line = text.split("\n").find((entry) => entry.startsWith(`${name}=`));
-  if (!line) throw new Error(`${name} is not set.`);
-  return line.slice(name.length + 1);
+  try {
+    const text = readFileSync(new URL("../.dev.vars", import.meta.url), "utf8");
+    const line = text.split("\n").find((entry) => entry.startsWith(`${name}=`));
+    if (line) return line.slice(name.length + 1);
+  } catch {
+    // The deploy box keeps login secrets in the environment, not in .dev.vars.
+  }
+  return "";
+}
+
+function requireSecret(name) {
+  const value = readSecret(name);
+  if (!value) throw new Error(`${name} is not set.`);
+  return value;
 }
 
 async function login(base, username, password) {
@@ -92,8 +102,8 @@ const loggedOut = await get(baseUrl, TILE);
 console.log(`logged-out tile: ${loggedOut.status}`);
 if (loggedOut.status !== 401) fail("logged-out tile proxy should return 401");
 
-const demoCookie = await login(baseUrl, "demo", readSecret("GLOBE_DEMO_PASSWORD"));
-const scottCookie = await login(baseUrl, "scott", readSecret("GLOBE_SCOTT_PASSWORD"));
+const demoCookie = await login(baseUrl, "demo", requireSecret("GLOBE_DEMO_PASSWORD"));
+const scottCookie = await login(baseUrl, "scott", requireSecret("GLOBE_SCOTT_PASSWORD"));
 const demoMe = await get(baseUrl, "/api/me", demoCookie);
 const adminMe = await get(baseUrl, "/api/me", scottCookie);
 const demoMeJson = await demoMe.json();
@@ -122,7 +132,7 @@ async function waitForLogin(url, timeoutMs = 45000) {
   let last = "";
   while (Date.now() - start < timeoutMs) {
     try {
-      const cookie = await login(url, "demo", readSecret("GLOBE_DEMO_PASSWORD"));
+      const cookie = await login(url, "demo", requireSecret("GLOBE_DEMO_PASSWORD"));
       if (cookie) return;
     } catch (error) {
       last = error instanceof Error ? error.message : String(error);
@@ -133,11 +143,23 @@ async function waitForLogin(url, timeoutMs = 45000) {
 }
 
 let flagOff = null;
+let flagOffSecrets = "";
 let flagOffUrl = process.env.GLOBE_FLAG_OFF_URL || "";
-if (!flagOffUrl) {
+const flagOffDemoPassword = readSecret("GLOBE_DEMO_PASSWORD");
+const flagOffAdminPassword = readSecret("GLOBE_SCOTT_PASSWORD");
+if (!flagOffUrl && (!flagOffDemoPassword || !flagOffAdminPassword)) {
+  console.log("flag-off skipped: GLOBE_DEMO_PASSWORD or GLOBE_SCOTT_PASSWORD is not set");
+} else if (!flagOffUrl) {
   const port = await freePort();
   const persist = mkdtempSync(join(tmpdir(), "globe-flag-off-"));
   flagOffUrl = `http://127.0.0.1:${port}`;
+  flagOffSecrets = join(tmpdir(), `globe-flag-off-${port}.vars`);
+  const secretLines = [];
+  for (const name of ["GLOBE_DEMO_PASSWORD", "GLOBE_SCOTT_PASSWORD", "GLOBE_ERIEN_PASSWORD", "ESRI_API_KEY"]) {
+    const value = readSecret(name);
+    if (value) secretLines.push(`${name}=${value}`);
+  }
+  writeFileSync(flagOffSecrets, `${secretLines.join("\n")}\n`, { mode: 0o600 });
   await run("npx", [
     "wrangler",
     "d1",
@@ -161,16 +183,27 @@ if (!flagOffUrl) {
       "127.0.0.1",
       "--port",
       String(port),
+      "--env-file",
+      flagOffSecrets,
       "--var",
       "SATELLITE_FOR_CUSTOMERS:false",
     ],
-    { stdio: "inherit", detached: true },
+    {
+      stdio: "inherit",
+      detached: true,
+      env: {
+        ...process.env,
+        GLOBE_DEMO_PASSWORD: flagOffDemoPassword,
+        GLOBE_SCOTT_PASSWORD: flagOffAdminPassword,
+      },
+    },
   );
 }
 try {
+  if (flagOffUrl && flagOffDemoPassword && flagOffAdminPassword) {
   await waitForLogin(flagOffUrl);
-  const offDemoCookie = await login(flagOffUrl, "demo", readSecret("GLOBE_DEMO_PASSWORD"));
-  const offAdminCookie = await login(flagOffUrl, "scott", readSecret("GLOBE_SCOTT_PASSWORD"));
+  const offDemoCookie = await login(flagOffUrl, "demo", flagOffDemoPassword);
+  const offAdminCookie = await login(flagOffUrl, "scott", flagOffAdminPassword);
   const offDemoMe = await (await get(flagOffUrl, "/api/me", offDemoCookie)).json();
   const offAdminMe = await (await get(flagOffUrl, "/api/me", offAdminCookie)).json();
   const offDemoTile = await get(flagOffUrl, TILE, offDemoCookie);
@@ -182,12 +215,20 @@ try {
   if (offDemoTile.status !== 403) fail("customer tile should return 403 when the flag is off");
   if (offAdminMe.satellite !== true) fail("admin should keep satellite when the customer flag is off");
   if (offAdminTile.status !== 200) fail("admin tile should return 200 when the customer flag is off");
+  }
 } finally {
   if (flagOff?.pid) {
     try {
       process.kill(-flagOff.pid, "SIGTERM");
     } catch {
       flagOff.kill("SIGTERM");
+    }
+  }
+  if (flagOffSecrets) {
+    try {
+      unlinkSync(flagOffSecrets);
+    } catch {
+      // The temporary secret file is already gone.
     }
   }
 }
@@ -205,7 +246,7 @@ const networkUrls = [];
 page.on("request", (request) => networkUrls.push(request.url()));
 await page.goto(`${baseUrl}/login`);
 await page.fill("#username", "demo");
-await page.fill("#password", readSecret("GLOBE_DEMO_PASSWORD"));
+await page.fill("#password", requireSecret("GLOBE_DEMO_PASSWORD"));
 await page.click("button[type=submit]");
 await page.waitForSelector('[data-app-ready="true"]', { timeout: 30000 });
 await page.waitForFunction(() => Boolean(document.querySelector("canvas")?.globeSurface));

@@ -30,12 +30,31 @@ async function wheelAt(page, point, deltaY) {
   );
 }
 
-async function viewState(page) {
-  return page.evaluate(() => {
+async function openPhoneMenu(page) {
+  const menu = page.locator(".phone-menu");
+  if (await menu.isVisible().catch(() => false)) return;
+  await page.locator(".phone-fab-menu").tap();
+  await menu.waitFor({ state: "visible", timeout: 4000 });
+}
+
+async function closePhoneMenu(page) {
+  const menu = page.locator(".phone-menu");
+  if (!(await menu.isVisible().catch(() => false))) return;
+  await page.locator(".phone-fab-menu").tap();
+  await menu.waitFor({ state: "hidden", timeout: 4000 }).catch(() => {});
+}
+
+async function viewState(page, phone = false) {
+  if (phone) await openPhoneMenu(page);
+  const state = await page.evaluate((usePhone) => {
     const canvas = document.querySelector("canvas");
-    const toggle = [...document.querySelectorAll(".control-button")].find((button) =>
-      /Satellite View|Map View/.test(button.textContent || ""),
-    );
+    const toggle = usePhone
+      ? [...document.querySelectorAll(".phone-menu [role='menuitem']")].find((button) =>
+          /Satellite View|Map View/.test(button.textContent || ""),
+        )
+      : [...document.querySelectorAll(".control-button")].find((button) =>
+          /Satellite View|Map View/.test(button.textContent || ""),
+        );
     return {
       mode: canvas.dataset.imageryMode || "",
       opacity: Number(canvas.dataset.satelliteOpacity || "0"),
@@ -44,7 +63,18 @@ async function viewState(page) {
       label: toggle?.textContent || "",
       hint: document.querySelector(".satellite-hint")?.textContent || "",
     };
-  });
+  }, phone);
+  if (phone) await closePhoneMenu(page);
+  return state;
+}
+
+async function clickChrome(page, name, phone) {
+  if (!phone) {
+    await page.getByRole("button", { name }).click();
+    return;
+  }
+  await openPhoneMenu(page);
+  await page.getByRole("menuitem", { name }).tap();
 }
 
 async function waitForImagery(page, visible) {
@@ -94,19 +124,31 @@ for (const viewport of [
   await page.waitForSelector('[data-app-ready="true"]', { timeout: 30000 });
   await page.waitForFunction(() => Boolean(document.querySelector("canvas")?.globeSurface));
 
-  const worldMap = await viewState(page);
+  const worldMap = await viewState(page, viewport.touch);
   if (worldMap.label !== "Satellite View") fail(`${viewport.name}: world button was ${worldMap.label}`);
   if (worldMap.opacity > 0.05) fail(`${viewport.name}: world auto view was not the map`);
-  const toggle = page.getByRole("button", { name: "Satellite View" });
-  const box = await toggle.boundingBox();
-  if (!box || box.height < 44 || box.width < 44) {
-    fail(`${viewport.name}: Satellite View target was ${box ? `${box.width}x${box.height}` : "missing"}`);
+  if (viewport.touch) {
+    const fab = await page.locator(".phone-fab-menu").boundingBox();
+    if (!fab || fab.height < 44 || fab.width < 44) {
+      fail(`${viewport.name}: menu button target was ${fab ? `${fab.width}x${fab.height}` : "missing"}`);
+    }
+    await openPhoneMenu(page);
+    const item = await page.getByRole("menuitem", { name: "Satellite View" }).boundingBox();
+    if (!item || item.height < 44) {
+      fail(`${viewport.name}: Satellite View target was ${item ? `${item.width}x${item.height}` : "missing"}`);
+    }
+    await closePhoneMenu(page);
+  } else {
+    const toggle = page.getByRole("button", { name: "Satellite View" });
+    const box = await toggle.boundingBox();
+    if (!box || box.height < 44 || box.width < 44) {
+      fail(`${viewport.name}: Satellite View target was ${box ? `${box.width}x${box.height}` : "missing"}`);
+    }
   }
-  if (viewport.touch) await toggle.tap();
-  else await toggle.click();
+  await clickChrome(page, "Satellite View", viewport.touch);
   await waitForImagery(page, true);
   await page.waitForTimeout(800);
-  const worldSat = await viewState(page);
+  const worldSat = await viewState(page, viewport.touch);
   console.log(`${viewport.name} world satellite: tiles ${worldSat.tiles}, span ${worldSat.span.toFixed(1)} km`);
   tileReport.push({ viewport: viewport.name, view: "world", tiles: worldSat.tiles, span: worldSat.span });
   if (worldSat.label !== "Map View") fail(`${viewport.name}: world satellite button was ${worldSat.label}`);
@@ -116,9 +158,9 @@ for (const viewport of [
   }
   if (worldSat.hint) fail(`${viewport.name}: satellite hint stayed after the toggle`);
 
-  await page.getByRole("button", { name: "Reset View" }).click();
+  await clickChrome(page, "Reset View", viewport.touch);
   await page.waitForTimeout(400);
-  const reset = await viewState(page);
+  const reset = await viewState(page, viewport.touch);
   if (reset.mode !== "auto") fail(`${viewport.name}: Reset View left imagery mode ${reset.mode}`);
   if (reset.opacity > 0.05) fail(`${viewport.name}: Reset View did not return the world map`);
   if (reset.label !== "Satellite View") fail(`${viewport.name}: Reset View button was ${reset.label}`);
@@ -133,13 +175,11 @@ for (const viewport of [
     if (budapest) await wheelAt(page, budapest, 120);
     await page.waitForTimeout(140);
   }
-  const midBefore = await viewState(page);
-  const midToggle = page.getByRole("button", { name: midBefore.label === "Map View" ? "Map View" : "Satellite View" });
-  if (viewport.touch) await midToggle.tap();
-  else await midToggle.click();
+  const midBefore = await viewState(page, viewport.touch);
+  await clickChrome(page, midBefore.label === "Map View" ? "Map View" : "Satellite View", viewport.touch);
   await waitForImagery(page, midBefore.label !== "Map View");
   await page.waitForTimeout(600);
-  const midSat = await viewState(page);
+  const midSat = await viewState(page, viewport.touch);
   console.log(`${viewport.name} mid satellite: tiles ${midSat.tiles}, span ${midSat.span.toFixed(1)} km, opacity ${midSat.opacity}`);
   tileReport.push({ viewport: viewport.name, view: "mid", tiles: midSat.tiles, span: midSat.span });
   if (!(midSat.opacity > 0.8)) fail(`${viewport.name}: mid zoom toggle did not show satellite`);
@@ -154,16 +194,14 @@ for (const viewport of [
     await page.waitForTimeout(140);
   }
   await page.waitForTimeout(700);
-  const closeSat = await viewState(page);
+  const closeSat = await viewState(page, viewport.touch);
   console.log(`${viewport.name} close satellite: tiles ${closeSat.tiles}, span ${closeSat.span.toFixed(1)} km`);
   tileReport.push({ viewport: viewport.name, view: "close", tiles: closeSat.tiles, span: closeSat.span });
   if (!(closeSat.opacity > 0.8)) fail(`${viewport.name}: manual satellite did not stay on at close zoom`);
 
-  const mapButton = page.getByRole("button", { name: "Map View" });
-  if (viewport.touch) await mapButton.tap();
-  else await mapButton.click();
+  await clickChrome(page, "Map View", viewport.touch);
   await waitForImagery(page, false);
-  const closeMap = await viewState(page);
+  const closeMap = await viewState(page, viewport.touch);
   if (closeMap.mode !== "map") fail(`${viewport.name}: close toggle mode was ${closeMap.mode}`);
   if (closeMap.opacity > 0.05) fail(`${viewport.name}: manual map choice did not stay wireframe at close zoom`);
   if (closeMap.label !== "Satellite View") fail(`${viewport.name}: close map button was ${closeMap.label}`);

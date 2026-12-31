@@ -1,14 +1,14 @@
 import type { CountryCollection, DetailTile, LonLat } from "./geo";
 
-// Natural Earth approaches Regensburg and Budapest stay offset from the OSM
-// centerline by up to about 0.19 deg, so the clip has to cover that at every zoom.
+// Natural Earth river approaches can stay offset from a stored trip centerline
+// by up to about 0.19 deg, so the clip has to cover that at every zoom.
 export const CRUISE_RIVER_CLEAR_DEG = 0.22;
-// The OSM extensions stay the drawn river past each cruise end. Natural Earth
+// Tile river extensions stay the drawn river past each route end. Natural Earth
 // sits up to about 0.25 deg off those extensions, so a tight clip left a second
 // pale line beside the route at mid zoom.
 export const EXTENSION_RIVER_CLEAR_DEG = 0.28;
-// Natural Earth boundaries follow the Danube within about 0.15 deg of the OSM
-// centerline. Left drawn, that border reads as a second pale river beside the route.
+// Natural Earth boundaries can follow a river within about 0.15 deg of the
+// stored centerline. Left drawn, that border reads as a second pale river beside the route.
 export const BORDER_COVER_CLEAR_DEG = 0.16;
 export const CLIP_SAMPLE_DEG = 0.012;
 const CRUISE_END_MATCH_DEG = 0.002;
@@ -139,7 +139,7 @@ export function clipPolylineOutsideBounds(
 ): LonLat[][] {
   if (line.length < 2) return [];
   const lineBox = coverBounds(line);
-  // Most world lines never meet the Danube tile. Keep those intact so the
+  // Most world lines never meet the active detail tile. Keep those intact so the
   // coverage swap stays cheap enough for a wheel zoom.
   if (!boundsOverlap(lineBox, bbox)) return [line];
   if (
@@ -297,16 +297,21 @@ export function countryOutlineLines(collection: CountryCollection): LonLat[][] {
   return lines;
 }
 
-export function danubeCoverLines(
+export function tileCoverLines(
   rivers: LonLat[][],
   extensions: { west: LonLat[]; south: LonLat[] } | undefined,
+  route?: LonLat[],
 ): LonLat[][] {
-  if (rivers.length === 0) return [];
-  let cruise = rivers[0];
-  for (const line of rivers) {
-    if (line.length > cruise.length) cruise = line;
+  const covers: LonLat[][] = [];
+  if (route && route.length >= 2) {
+    covers.push(route);
+  } else if (rivers.length > 0) {
+    let cruise = rivers[0];
+    for (const line of rivers) {
+      if (line.length > cruise.length) cruise = line;
+    }
+    covers.push(cruise);
   }
-  const covers = [cruise];
   if (extensions?.west && extensions.west.length >= 2) covers.push(extensions.west);
   if (extensions?.south && extensions.south.length >= 2) covers.push(extensions.south);
   return covers;
@@ -370,27 +375,29 @@ function clipRiverAwayFromCruise(
 export function cruiseRiverOverlay(
   rivers: LonLat[][],
   extensions: { west: LonLat[]; south: LonLat[] } | undefined,
+  route?: LonLat[],
 ): LonLat[][] {
   if (rivers.length === 0) return [];
   let cruise = rivers[0];
   for (const line of rivers) {
     if (line.length > cruise.length) cruise = line;
   }
+  const cover = route && route.length >= 2 ? route : cruise;
   const extensionLines = [extensions?.west, extensions?.south].filter(
     (line): line is LonLat[] => Boolean(line && line.length >= 2),
   );
-  // The orange cruise route already covers this stretch. Drawing the same
+  // The orange trip route already covers this stretch. Drawing the same
   // centerline again as a pale river leaves a parallel line beside the route.
   const overlay: LonLat[][] = [...extensionLines];
   for (const line of rivers) {
-    if (line === cruise) continue;
-    overlay.push(...clipRiverAwayFromCruise(line, cruise, extensionLines));
+    if (!(route && route.length >= 2) && line === cruise) continue;
+    overlay.push(...clipRiverAwayFromCruise(line, cover, extensionLines));
   }
   return overlay;
 }
 
-export function detailOutlineLines(tile: DetailTile): LonLat[][] {
-  const cover = danubeCoverLines(tile.rivers, tile.riverExtensions);
+export function detailOutlineLines(tile: DetailTile, route?: LonLat[]): LonLat[][] {
+  const cover = tileCoverLines(tile.rivers, tile.riverExtensions, route);
   return [...tile.coastlines, ...tile.borders].flatMap((line) =>
     clipPolylineAwayFromCover(line, cover, BORDER_COVER_CLEAR_DEG),
   );

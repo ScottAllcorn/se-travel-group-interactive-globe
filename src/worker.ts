@@ -284,7 +284,9 @@ export default {
         pathname === "/geo/countries-50m.geojson" ||
         pathname === "/geo/rivers-50m.json" ||
         pathname === "/geo/countries-10m.json" ||
-        pathname === "/geo/danube-region-10m.json") &&
+        pathname === "/geo/danube-region-10m.json" ||
+        pathname === "/geo/detail-tiles.json" ||
+        pathname === "/geo/country-label-overrides.json") &&
       request.method === "GET"
     ) {
       const asset = await serveAsset(env, request);

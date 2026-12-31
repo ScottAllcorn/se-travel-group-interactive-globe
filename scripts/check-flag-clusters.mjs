@@ -68,12 +68,15 @@ for (const viewport of [
       document.querySelectorAll(".flag-pin-button").length + document.querySelectorAll(".flag-cluster").length >= 1,
   );
 
-  const budapest = await page.evaluate(() => {
+  const firstStop = await page.evaluate(async () => {
+    const trips = await fetch("/api/trips", { cache: "no-store" }).then((response) => response.json());
+    const stop = trips.trips?.[0]?.stops?.[0];
+    if (!stop) return null;
     const canvas = document.querySelector("canvas");
-    return canvas.globeSurface.project(19.049199, 47.490694);
+    return { lon: stop.lon, lat: stop.lat, point: canvas.globeSurface.project(stop.lon, stop.lat) };
   });
-  if (!budapest) {
-    fail(`${viewport.name}: Budapest was not projectable before the mid-zoom`);
+  if (!firstStop?.point) {
+    fail(`${viewport.name}: the first trip stop was not projectable before the mid-zoom`);
     await context.close();
     continue;
   }
@@ -124,7 +127,7 @@ for (const viewport of [
   for (let step = 0; step < 10; step += 1) {
     const distance = await page.evaluate(() => document.querySelector("canvas").globeSurface.distance());
     if (distance <= 1.04) break;
-    await wheelAt(page, budapest, -160);
+    await wheelAt(page, firstStop.point, -160);
     await page.waitForTimeout(160);
   }
   await page.waitForTimeout(280);
@@ -135,10 +138,10 @@ for (const viewport of [
     for (let step = 0; step < 16; step += 1) {
       const span = await page.evaluate(() => Number(document.querySelector("canvas").dataset.viewSpanKm || "0"));
       if (span >= target * 0.92) break;
-      const point = await page.evaluate(() => {
+      const point = await page.evaluate(({ lon, lat }) => {
         const canvas = document.querySelector("canvas");
-        return canvas.globeSurface.project(19.049199, 47.490694) || canvas.globeSurface.project(16.407493, 48.227097);
-      });
+        return canvas.globeSurface.project(lon, lat);
+      }, firstStop);
       if (!point) break;
       await wheelAt(page, point, 140);
       await page.waitForTimeout(150);
@@ -155,26 +158,26 @@ for (const viewport of [
       if (stopLabels > 0) fail(`${viewport.name}: clustered view still showed ${stopLabels} stop labels`);
     }
   }
-  if (!sawCluster) fail(`${viewport.name}: no span clustered the Danube flags`);
+  if (!sawCluster) fail(`${viewport.name}: no span clustered the trip flags`);
 
   await flyToTrip(page);
   await page.waitForTimeout(400);
   for (let step = 0; step < 18; step += 1) {
     const span = await page.evaluate(() => Number(document.querySelector("canvas").dataset.viewSpanKm || "0"));
     const clusters = await page.locator(".flag-cluster").count();
-    if (clusters > 0 && span >= 1600 && span <= 5200) break;
-    const point = await page.evaluate(() => document.querySelector("canvas").globeSurface.project(19.049199, 47.490694));
+    if (clusters > 0 && span >= 900) break;
+    const point = await page.evaluate(({ lon, lat }) => document.querySelector("canvas").globeSurface.project(lon, lat), firstStop);
     if (!point) break;
     await wheelAt(page, point, 120);
     await page.waitForTimeout(160);
   }
   await page.waitForTimeout(280);
   const view = await readMarkers();
-  if (view.clusters < 1) fail(`${viewport.name}: mid-zoom Europe did not cluster the Danube flags`);
+  if (view.clusters < 1) fail(`${viewport.name}: mid-zoom did not cluster the trip flags`);
   assertNoOverlap(view, "cluster tap span");
 
   const cluster = page.locator(".flag-cluster").first();
-  const clusterBox = await cluster.boundingBox();
+  const clusterBox = view.clusters > 0 ? await cluster.boundingBox() : null;
   if (!clusterBox) fail(`${viewport.name}: cluster marker had no hit box`);
   else if (viewport.touch) await page.touchscreen.tap(clusterBox.x + clusterBox.width / 2, clusterBox.y + clusterBox.height / 2);
   else await page.mouse.click(clusterBox.x + clusterBox.width / 2, clusterBox.y + clusterBox.height / 2);

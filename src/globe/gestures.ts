@@ -244,7 +244,7 @@ export class GlobeGestures {
     const target = event.target as HTMLElement | null;
     if (target?.closest("button, a, select, input, label")) {
       // Let the flag or label receive the click. Drag and pinch still start
-      // here so a gesture that begins on Budapest keeps controlling the globe.
+      // here so a gesture that begins on a stop flag keeps controlling the globe.
     } else {
       event.preventDefault();
     }

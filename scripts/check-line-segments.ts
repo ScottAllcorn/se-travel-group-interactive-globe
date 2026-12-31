@@ -48,8 +48,8 @@ const countries50 = readJson<CountryCollection>("../data/countries-50m.geojson")
 const countries110 = readJson<CountryCollection>("../data/countries-110m.geojson");
 
 const cruise = detail.rivers.reduce((best, line) => (line.length > best.length ? line : best), detail.rivers[0]);
-const overlay = cruiseRiverOverlay(detail.rivers, detail.riverExtensions);
-const outlines = clipLinesInsideBounds(detailOutlineLines(detail), detail.bbox);
+const overlay = cruiseRiverOverlay(detail.rivers, detail.riverExtensions, cruise);
+const outlines = clipLinesInsideBounds(detailOutlineLines(detail, cruise), detail.bbox);
 for (const line of outlines) {
   for (const point of line) {
     if (

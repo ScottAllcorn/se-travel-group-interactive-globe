@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { flushSync } from "react-dom";
 import { GlobeCanvas } from "./components/GlobeCanvas";
 import {
+  applyPhoneLabelAnchors,
   countriesAlongTrip,
   loadCountryAtlas,
   type CountryAtlas,
@@ -95,6 +96,8 @@ type CountryLabelLayout = {
   h: number;
   opacity: number;
   fontSize: number;
+  role: "route" | "neighbor";
+  facing: number;
 };
 
 type LabelSize = { w: number; h: number };
@@ -178,8 +181,136 @@ function flagRect(marker: ProjectedMarker): Rect {
   };
 }
 
+/** Screen bounds of the cloth, which flips to the other side of the pole. */
+function flagClothRect(marker: ProjectedMarker, flipped = false): Rect {
+  const height = marker.kind === "scenic" ? 30 : 22;
+  const width = 14;
+  return {
+    x: flipped ? marker.x - width : marker.x,
+    y: marker.y - height,
+    w: width,
+    h: 12,
+  };
+}
+
+/** Screen bounds of the drawn mast, including the 10 degree lean. */
+function flagObstacleRect(marker: ProjectedMarker): Rect {
+  const height = marker.kind === "scenic" ? 30 : 22;
+  const half = 9;
+  const rad = (10 * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const corners = [
+    [-half, -height],
+    [half, -height],
+    [half, 0],
+    [-half, 0],
+  ];
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [x, y] of corners) {
+    const rx = x * cos - y * sin;
+    const ry = x * sin + y * cos;
+    minX = Math.min(minX, rx);
+    minY = Math.min(minY, ry);
+    maxX = Math.max(maxX, rx);
+    maxY = Math.max(maxY, ry);
+  }
+  return { x: marker.x + minX, y: marker.y + minY, w: maxX - minX, h: maxY - minY };
+}
+
 function mastRect(marker: ProjectedMarker): Rect {
   return flagRect(marker);
+}
+
+const BORDER_CLEAR_PX = 8;
+const PHONE_COUNTRY_LABEL_SPAN_KM = 2500;
+const LIMB_HIDE = 0.18;
+const LIMB_FULL = 0.34;
+
+function limbFade(facing: number): number {
+  if (!(facing > LIMB_HIDE)) return 0;
+  if (facing >= LIMB_FULL) return 1;
+  const t = (facing - LIMB_HIDE) / (LIMB_FULL - LIMB_HIDE);
+  return t * t * (3 - 2 * t);
+}
+
+function readGlobeDisk(): { x: number; y: number; r: number } | null {
+  const canvas = document.querySelector("canvas");
+  const x = Number(canvas?.dataset.globeCx);
+  const y = Number(canvas?.dataset.globeCy);
+  const r = Number(canvas?.dataset.globeR);
+  if (![x, y, r].every((value) => Number.isFinite(value)) || !(r > 1)) return null;
+  return { x, y, r };
+}
+
+function boxDiskFade(box: Rect, disk: { x: number; y: number; r: number } | null): number {
+  if (!disk) return 1;
+  let farthest = 0;
+  for (const [x, y] of [
+    [box.x, box.y],
+    [box.x + box.w, box.y],
+    [box.x, box.y + box.h],
+    [box.x + box.w, box.y + box.h],
+  ]) {
+    farthest = Math.max(farthest, Math.hypot(x - disk.x, y - disk.y));
+  }
+  const outer = disk.r - 1;
+  const inner = outer - 6;
+  if (farthest <= inner) return 1;
+  if (farthest >= outer) return 0;
+  const t = (outer - farthest) / (outer - inner);
+  return t * t * (3 - 2 * t);
+}
+
+function projectCountryBorders(
+  atlas: CountryAtlas | null,
+  name: string,
+  stageLeft: number,
+  stageTop: number,
+): ScreenPoint[][] {
+  const canvas = document.querySelector("canvas") as
+    | (HTMLCanvasElement & {
+        globeSurface?: { project: (lon: number, lat: number) => { x: number; y: number } | null };
+      })
+    | null;
+  const project = canvas?.globeSurface?.project;
+  const country = atlas?.countries.find((entry) => entry.name === name);
+  if (!project || !country) return [];
+  const rings: ScreenPoint[][] = [];
+  for (const polygon of country.polygons) {
+    for (const ring of polygon) {
+      let current: ScreenPoint[] = [];
+      for (const [lon, lat] of ring) {
+        const point = project(lon, lat);
+        if (!point) {
+          if (current.length > 1) rings.push(current);
+          current = [];
+          continue;
+        }
+        current.push({ x: point.x - stageLeft, y: point.y - stageTop });
+      }
+      if (current.length > 1) rings.push(current);
+    }
+  }
+  return rings;
+}
+
+function rectHitsBorders(rect: Rect, rings: ScreenPoint[][], pad = BORDER_CLEAR_PX): boolean {
+  const padded = { x: rect.x - pad, y: rect.y - pad, w: rect.w + pad * 2, h: rect.h + pad * 2 };
+  const right = padded.x + padded.w;
+  const bottom = padded.y + padded.h;
+  for (const ring of rings) {
+    for (let i = 1; i < ring.length; i += 1) {
+      const a = ring[i - 1];
+      const b = ring[i];
+      if (lineHitsRect(a.x, a.y, b.x, b.y, padded)) return true;
+      if (a.x >= padded.x && a.x <= right && a.y >= padded.y && a.y <= bottom) return true;
+    }
+  }
+  return false;
 }
 
 function rectHitsRoute(rect: Rect, route: ScreenPoint[], pad = 10): boolean {
@@ -600,6 +731,8 @@ function placeFixedCountryLabels(
   route: ScreenPoint[],
   clusters: { x: number; y: number; label: string; showName: boolean }[] = [],
   stageHeight = 0,
+  viewSpanKm = 0,
+  atlas: CountryAtlas | null = null,
 ): CountryLabelLayout[] {
   const compact = stageWidth < 760;
   const phone = phoneLayoutMatches();
@@ -607,8 +740,21 @@ function placeFixedCountryLabels(
   const stageLeft = stage?.left ?? 0;
   const stageTop = stage?.top ?? 0;
   const chrome = chromeObstacles(stageLeft, stageTop);
+  const borderCache = new Map<string, ScreenPoint[][]>();
+  const bordersFor = (name: string) => {
+    const cached = borderCache.get(name);
+    if (cached) return cached;
+    const rings = projectCountryBorders(atlas, name, stageLeft, stageTop);
+    borderCache.set(name, rings);
+    return rings;
+  };
   const placed: CountryLabelLayout[] = [];
-  for (const country of countries) {
+  const ordered = [...countries].sort((left, right) => {
+    const leftRank = left.role === "neighbor" ? 1 : 0;
+    const rightRank = right.role === "neighbor" ? 1 : 0;
+    return leftRank - rightRank;
+  });
+  for (const country of ordered) {
     const nearPhone =
       phone &&
       country.x > -48 &&
@@ -616,6 +762,8 @@ function placeFixedCountryLabels(
       country.y > -48 &&
       country.y < (stageHeight || 0) + 48;
     if (!country.visible && !nearPhone) continue;
+    // Phones keep the route countries. Neighbor names appear only after a closer zoom.
+    if (compact && country.role === "neighbor" && !(viewSpanKm > 0 && viewSpanKm <= 900)) continue;
     const { w, h, fontSize } = countryLabelSize(country, sizes, compact);
     let x = country.x;
     let y = country.y;
@@ -624,10 +772,11 @@ function placeFixedCountryLabels(
       x = clamp(x, w / 2 + pad, stageWidth - w / 2 - pad);
       y = clamp(y, h / 2 + pad, stageHeight - h / 2 - pad);
     }
+    const borders = bordersFor(country.name);
     const collidesAt = (cx: number, cy: number) => {
       const box = { x: cx - w / 2, y: cy - h / 2, w, h };
       const hitsFlag = markers.some(
-        (marker) => marker.visible && overlapArea(box, inflateRect(flagRect(marker), 4)) > 0,
+        (marker) => marker.visible && overlapArea(box, inflateRect(flagObstacleRect(marker), 3)) > 0,
       );
       const hitsCluster = clusters.some((cluster) => {
         const badge = { x: cluster.x - 22, y: cluster.y - 44, w: 44, h: 44 };
@@ -641,25 +790,30 @@ function placeFixedCountryLabels(
       const hitsOther = placed.some(
         (other) => other.opacity > 0.05 && overlapArea(box, { x: other.x - other.w / 2, y: other.y - other.h / 2, w: other.w, h: other.h }) > 0,
       );
+      const hitsBorder = rectHitsBorders(box, borders, phone ? 22 : BORDER_CLEAR_PX);
       return (
         hitsFlag ||
         hitsCluster ||
         hitsStop ||
         hitsOther ||
         rectHitsRoute(box, route, 12) ||
-        hitsChrome(box, chrome)
+        hitsChrome(box, chrome) ||
+        hitsBorder
       );
     };
     let collide = collidesAt(x, y);
     if (phone && collide && stageHeight > 0) {
       const pad = 8;
-      const candidates = [
-        { x: x - w * 0.7, y },
-        { x, y: y + h + 10 },
-        { x, y: y - h - 10 },
-        { x: x - w * 0.7, y: y + h + 10 },
-        { x: x + w * 0.4, y: y + h + 10 },
-      ];
+      const candidates: { x: number; y: number; dist: number }[] = [];
+      for (let radius = 4; radius <= 72; radius += 4) {
+        for (let dy = -radius; dy <= radius; dy += 4) {
+          for (let dx = -radius; dx <= radius; dx += 4) {
+            if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius) continue;
+            candidates.push({ x: x + dx, y: y + dy, dist: Math.hypot(dx, dy) });
+          }
+        }
+      }
+      candidates.sort((left, right) => left.dist - right.dist);
       for (const candidate of candidates) {
         const nx = clamp(candidate.x, w / 2 + pad, stageWidth - w / 2 - pad);
         const ny = clamp(candidate.y, h / 2 + pad, stageHeight - h / 2 - pad);
@@ -680,8 +834,13 @@ function placeFixedCountryLabels(
       y,
       w,
       h,
-      opacity: collide ? 0 : country.visible ? country.opacity : 0.72,
+      opacity:
+        collide || !(country.facing > 0.18)
+          ? 0
+          : (country.role === "neighbor" ? 0.52 : 0.72) * limbFade(country.facing),
       fontSize,
+      role: country.role === "neighbor" ? "neighbor" : "route",
+      facing: country.facing,
     });
   }
   return placed;
@@ -706,6 +865,7 @@ export function App({
   const [viewMode, setViewMode] = useState<"world" | "flying" | "trip" | "manual">("world");
   const [imageryVisible, setImageryVisible] = useState(false);
   const [satelliteHintDismissed, setSatelliteHintDismissed] = useState(false);
+  const [hintDismissed, setHintDismissed] = useState(false);
   const [imageryMode, setImageryMode] = useState<"auto" | "satellite" | "map">("auto");
   const [trips, setTrips] = useState<TripRecord[]>([]);
   const [previewCustomers, setPreviewCustomers] = useState<
@@ -869,12 +1029,13 @@ export function App({
   const trip = trips[0] ?? null;
   const countryAnchors = useMemo<CountryLabelAnchor[]>(() => {
     if (!trip || !atlas) return [];
-    return countriesAlongTrip(
+    const anchors = countriesAlongTrip(
       atlas,
       trip.route,
       trip.stops.map((stop) => [stop.lon, stop.lat]),
     );
-  }, [trip, atlas]);
+    return phoneLayout ? applyPhoneLabelAnchors(atlas, anchors) : anchors;
+  }, [trip, atlas, phoneLayout]);
   const overlay = useMemo<TripOverlay | null>(() => {
     if (!trip) return null;
     return {
@@ -1087,6 +1248,19 @@ export function App({
   }, [routeScreen, stageSize]);
 
   const repairedMarkers = laidOutMarkers;
+  const flippedFlagIds = useMemo(() => {
+    const flipped = new Set<string>();
+    if (!phoneLayout || clusteredView) return flipped;
+    const visible = markers.filter((marker) => marker.visible);
+    for (let i = 0; i < visible.length; i += 1) {
+      for (let j = i + 1; j < visible.length; j += 1) {
+        if (overlapArea(flagClothRect(visible[i]), flagClothRect(visible[j])) <= 0) continue;
+        const left = visible[i].x <= visible[j].x ? visible[i] : visible[j];
+        flipped.add(left.id);
+      }
+    }
+    return flipped;
+  }, [phoneLayout, clusteredView, markers]);
 
   const repairedCountries = useMemo(() => {
     if (viewMode === "flying") return [];
@@ -1098,6 +1272,9 @@ export function App({
           return { x: cluster.x, y: cluster.y, label, showName };
         })
       : [];
+    const spanKm = Number(document.querySelector("canvas")?.dataset.viewSpanKm || "0");
+    const phoneWorld = phoneLayout && spanKm > PHONE_COUNTRY_LABEL_SPAN_KM;
+    const disk = readGlobeDisk();
     return placeFixedCountryLabels(
       countryPoints,
       clusteredView ? layoutMarkers : markers,
@@ -1107,7 +1284,16 @@ export function App({
       routeScreen,
       clusters,
       stageSize.height,
-    );
+      spanKm,
+      atlas,
+    ).map((label) => {
+      if (phoneWorld) return { ...label, opacity: 0 };
+      const fade = boxDiskFade(
+        { x: label.x - label.w / 2, y: label.y - label.h / 2, w: label.w, h: label.h },
+        disk,
+      );
+      return { ...label, opacity: label.opacity * fade };
+    });
   }, [
     countryPoints,
     markers,
@@ -1120,6 +1306,9 @@ export function App({
     clusteredView,
     flagGroups,
     trip,
+    atlas,
+    phoneLayout,
+    markers,
   ]);
 
   useLayoutEffect(() => {
@@ -1197,6 +1386,7 @@ export function App({
       <div
         className="globe-stage"
         onPointerDown={(event) => {
+          setHintDismissed(true);
           flagTapRef.current = {
             id: event.pointerId,
             x: event.clientX,
@@ -1266,10 +1456,12 @@ export function App({
           {repairedCountries.map((country) => (
             <div
               key={country.id}
-              className="country-label"
+              className={`country-label${country.role === "neighbor" ? " is-neighbor" : ""}`}
               data-country={country.name}
+              data-role={country.role}
               data-lon={country.lon}
               data-lat={country.lat}
+              data-facing={country.facing.toFixed(3)}
               style={{
                 left: country.x,
                 top: country.y,
@@ -1301,19 +1493,30 @@ export function App({
                       h: country.h,
                     }) > 0,
                 );
+                const disk = readGlobeDisk();
+                const badgeFade = boxDiskFade(
+                  { x: cluster.x - 22, y: cluster.y - 44, w: 44, h: 44 },
+                  disk,
+                );
+                const nameFade = boxDiskFade(nameRect, disk);
+                if (badgeFade < 0.05) return null;
                 return (
                   <button
                     key={cluster.id}
                     type="button"
                     className="flag-cluster"
-                    style={{ left: cluster.x, top: cluster.y }}
+                    style={{ left: cluster.x, top: cluster.y, opacity: badgeFade }}
                     aria-label={label}
                     data-cluster-count={cluster.count}
                     onClick={() => setFlyToken((value) => value + 1)}
                   >
                     <span className="flag-cluster-pin" aria-hidden="true" />
                     <span className="flag-cluster-badge">{cluster.count}</span>
-                    {labelFits && !hitsCountry ? <span className="flag-cluster-name">{label}</span> : null}
+                    {labelFits && !hitsCountry && nameFade > 0.05 ? (
+                      <span className="flag-cluster-name" style={{ opacity: nameFade }}>
+                        {label}
+                      </span>
+                    ) : null}
                   </button>
                 );
               })
@@ -1321,11 +1524,18 @@ export function App({
           {trip?.stops.map((stop) => {
             const marker = repairedMarkers.get(stop.id);
             if (!marker?.visible) return null;
+            const projected = markers.find((entry) => entry.id === stop.id);
+            const nameFade =
+              limbFade(projected?.facing ?? 0) *
+              boxDiskFade(
+                { x: marker.labelX, y: marker.labelY, w: marker.labelW, h: marker.labelH },
+                readGlobeDisk(),
+              );
             return (
               <div key={stop.id}>
                 <button
                   type="button"
-                  className={`flag-pin-button${stop.kind === "scenic" ? " is-scenic" : ""}`}
+                  className={`flag-pin-button${stop.kind === "scenic" ? " is-scenic" : ""}${flippedFlagIds.has(stop.id) ? " is-flip" : ""}`}
                   style={{ left: marker.pinX, top: marker.pinY }}
                   aria-label={`${stop.name} · ${stop.daysLabel}`}
                   data-stop-id={stop.id}
@@ -1341,13 +1551,15 @@ export function App({
                     ? (phoneZoomedIn ? marker.showLabels : namedStopId === stop.id)
                     : marker.showLabels) &&
                   viewMode !== "flying" &&
-                  !clusteredView ? (
+                  !clusteredView &&
+                  nameFade > 0.05 ? (
                     <span
                       className={`flag-name flag-label-button${stop.kind === "scenic" ? " is-scenic" : ""}`}
                       data-stop-label={stop.id}
                       style={{
                         left: marker.labelX - marker.pinX,
                         top: marker.labelY - marker.pinY,
+                        opacity: nameFade,
                       }}
                       ref={(node) => {
                         if (node) labelNodes.current.set(stop.id, node);
@@ -1507,7 +1719,7 @@ export function App({
         )
       ) : null}
       {!phoneLayout ? (
-        <p className="interaction-hint">Drag to rotate · Scroll or pinch to zoom</p>
+        <p className={`interaction-hint${hintDismissed ? " is-dismissed" : ""}`}>Drag to rotate · Scroll or pinch to zoom</p>
       ) : null}
       <p className={`map-attribution${phoneLayout ? " is-phone" : ""}`}>
         {phoneLayout ? (

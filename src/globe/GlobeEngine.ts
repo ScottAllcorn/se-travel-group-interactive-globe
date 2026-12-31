@@ -140,6 +140,29 @@ const SCENIC_RADIUS = 1.0026;
 // radius: a pole planted at radius 1 parallax-shifts off the raised route,
 // and the gap grows as soon as the stop leaves the view center.
 const MARKER_RADIUS = GLOBE_RADIUS;
+const LIMB_HIDE = 0.18;
+const LIMB_FULL = 0.34;
+const scratchNormal = new THREE.Vector3();
+const scratchToCamera = new THREE.Vector3();
+const scratchAxis = new THREE.Vector3();
+const scratchSide = new THREE.Vector3();
+const scratchLimb = new THREE.Vector3();
+
+/** Cosine between the surface normal and the direction from the point to the camera. */
+function surfaceFacing(point: THREE.Vector3, cameraPosition: THREE.Vector3): number {
+  scratchNormal.copy(point).normalize();
+  scratchToCamera.copy(cameraPosition).sub(point);
+  const length = scratchToCamera.length();
+  if (!(length > 1e-6)) return 1;
+  return scratchNormal.dot(scratchToCamera.multiplyScalar(1 / length));
+}
+
+function limbFade(facing: number): number {
+  if (!(facing > LIMB_HIDE)) return 0;
+  if (facing >= LIMB_FULL) return 1;
+  const t = (facing - LIMB_HIDE) / (LIMB_FULL - LIMB_HIDE);
+  return t * t * (3 - 2 * t);
+}
 const ROUTE_CORE_WIDTH = 2;
 const ROUTE_CASING_WIDTH = 3.1;
 const ROUTE_CORE_OPACITY = 0.84;
@@ -185,6 +208,7 @@ export type TripOverlay = {
     name: string;
     lon: number;
     lat: number;
+    role?: "route" | "neighbor";
     candidates?: { lon: number; lat: number }[];
   }[];
 };
@@ -198,6 +222,7 @@ export type ProjectedMarker = {
   clusterZoom: boolean;
   kind?: string;
   sortOrder?: number;
+  facing: number;
 };
 
 export type ScreenPoint = {
@@ -224,6 +249,8 @@ export type ProjectedCountry = {
   visible: boolean;
   opacity: number;
   fontSize: number;
+  role: "route" | "neighbor";
+  facing: number;
   candidates: ProjectedCountryCandidate[];
 };
 
@@ -263,6 +290,7 @@ export class GlobeEngine {
     name: string;
     lon: number;
     lat: number;
+    role?: "route" | "neighbor";
     candidates?: { lon: number; lat: number }[];
   }[] = [];
   private framedDirection: THREE.Vector3 | null = null;
@@ -297,6 +325,9 @@ export class GlobeEngine {
   private midRiverAwayFromCruise: LonLat[][] | null = null;
   private midLoading: Promise<void> | null = null;
   private detailLayer: THREE.Group | null = null;
+  private detailTile: DetailTile | null = null;
+  private detailTiles: { url: string; bbox: [number, number, number, number] }[] = [];
+  private activeDetailUrl: string | null = null;
   private detailBounds: [number, number, number, number] | null = null;
   private coarseClipped = false;
   private flagLockDebug: THREE.Points | null = null;
@@ -412,7 +443,7 @@ export class GlobeEngine {
         // Build the closer outline buffers while the world view is idle so the
         // fly-in does not hitch when the camera crosses the detail thresholds.
         void this.ensureMidLayer();
-        void this.ensureDetailLayer();
+        void this.ensureDetailManifest();
       });
     } catch (error) {
       const message =
@@ -597,6 +628,9 @@ export class GlobeEngine {
       this.framedDirection = null;
       this.framedDistance = 0;
       this.refreshMidRivers();
+      this.selectDetailTile();
+      this.coarseClipped = false;
+      this.syncCoarseCoverage();
       this.emitMarkers();
       return;
     }
@@ -636,6 +670,11 @@ export class GlobeEngine {
       this.flyToTrip();
     }
     this.refreshMidRivers();
+    this.selectDetailTile();
+    if (this.tripUsesDetailTile()) void this.ensureDetailLayer();
+    this.rebuildDetailLines();
+    this.coarseClipped = false;
+    this.syncCoarseCoverage();
     this.emitMarkers();
     if (this.canvas.dataset.flagLockDebug === "1") this.rebuildFlagLockDebug();
   }
@@ -1152,6 +1191,37 @@ export class GlobeEngine {
     }
   }
 
+  private writeGlobeDisk(): void {
+    const distance = this.camera.position.length();
+    const center = projectWorld(this.camera, this.canvas, new THREE.Vector3(0, 0, 0));
+    const stage = (this.canvas.parentElement ?? this.canvas).getBoundingClientRect();
+    if (!center || !(distance > 1.001)) {
+      this.canvas.dataset.globeCx = "";
+      this.canvas.dataset.globeCy = "";
+      this.canvas.dataset.globeR = "";
+      return;
+    }
+    scratchAxis.copy(this.camera.position).normalize();
+    scratchSide.crossVectors(scratchAxis, this.camera.up);
+    if (scratchSide.lengthSq() < 1e-8) scratchSide.crossVectors(scratchAxis, new THREE.Vector3(1, 0, 0));
+    scratchSide.normalize();
+    const limbScale = Math.sqrt(Math.max(0, 1 - 1 / (distance * distance)));
+    scratchLimb.copy(scratchAxis).multiplyScalar(1 / distance).addScaledVector(scratchSide, limbScale);
+    const limb = projectWorld(this.camera, this.canvas, scratchLimb);
+    if (!limb) {
+      this.canvas.dataset.globeCx = "";
+      this.canvas.dataset.globeCy = "";
+      this.canvas.dataset.globeR = "";
+      return;
+    }
+    const cx = center.x - stage.left;
+    const cy = center.y - stage.top;
+    const radius = Math.hypot(limb.x - center.x, limb.y - center.y);
+    this.canvas.dataset.globeCx = cx.toFixed(2);
+    this.canvas.dataset.globeCy = cy.toFixed(2);
+    this.canvas.dataset.globeR = radius.toFixed(2);
+  }
+
   private overlayFrame(): { originX: number; originY: number; width: number; height: number } {
     const canvasRect = this.canvas.getBoundingClientRect();
     const stageRect = (this.canvas.parentElement ?? this.canvas).getBoundingClientRect();
@@ -1209,8 +1279,8 @@ export class GlobeEngine {
     const frame = this.overlayFrame();
     const width = frame.width;
     const height = frame.height;
-    const cameraDir = this.camera.position.clone().normalize();
     const cameraDistance = this.camera.position.length();
+    this.writeGlobeDisk();
     const showLabels =
       this.framedDistance > 0
         ? cameraDistance <= this.framedDistance * 1.28
@@ -1223,11 +1293,11 @@ export class GlobeEngine {
       // Pole base is the route surface point, not the globe mesh under it.
       const radius = stop.kind === "scenic" ? SCENIC_RADIUS : ROUTE_RADIUS;
       lonLatToVector3(stop.lon, stop.lat, radius, this.world);
-      const facing = this.world.clone().normalize().dot(cameraDir) > 0.12;
+      const facing = surfaceFacing(this.world, this.camera.position);
       const view = this.world.clone().applyMatrix4(this.camera.matrixWorldInverse);
       this.projected.copy(this.world).project(this.camera);
       const visible =
-        facing &&
+        facing > 0.04 &&
         Number.isFinite(view.z) &&
         view.z < -this.camera.near &&
         Number.isFinite(this.projected.x) &&
@@ -1247,6 +1317,7 @@ export class GlobeEngine {
         clusterZoom,
         kind: stop.kind,
         sortOrder: stop.sortOrder,
+        facing,
       };
     });
     const route: ScreenPoint[] = [];
@@ -1265,8 +1336,10 @@ export class GlobeEngine {
       const framed = this.framedDistance > 0 ? this.framedDistance : 2.2;
       const zoom = framed / Math.max(cameraDistance, 0.2);
       const fontSize = Math.min(18, Math.max(10, 12.5 * Math.pow(zoom, 0.32)));
+      const role: "route" | "neighbor" = country.role === "neighbor" ? "neighbor" : "route";
       lonLatToVector3(country.lon, country.lat, MARKER_RADIUS, this.world);
-      const facing = this.world.clone().normalize().dot(cameraDir) > 0.12;
+      const facing = surfaceFacing(this.world, this.camera.position);
+      const fade = limbFade(facing);
       const view = this.world.clone().applyMatrix4(this.camera.matrixWorldInverse);
       this.projected.copy(this.world).project(this.camera);
       const onScreen =
@@ -1279,7 +1352,7 @@ export class GlobeEngine {
         this.projected.y >= -1 &&
         this.projected.y <= 1;
       const visible =
-        facing &&
+        fade > 0 &&
         Number.isFinite(view.z) &&
         view.z < -this.camera.near &&
         onScreen;
@@ -1293,8 +1366,10 @@ export class GlobeEngine {
         x,
         y,
         visible,
-        opacity: visible ? 0.72 : 0,
+        opacity: visible ? (role === "neighbor" ? 0.52 : 0.72) * fade : 0,
         fontSize,
+        role,
+        facing,
         candidates: [
           {
             lon: country.lon,
@@ -1389,7 +1464,37 @@ export class GlobeEngine {
   }
 
   private coverageBounds(): [number, number, number, number] | null {
-    return this.detailWanted && this.detailReady ? this.detailBounds : null;
+    return this.detailWanted && this.detailReady && this.tripUsesDetailTile() ? this.detailBounds : null;
+  }
+
+  private routeIntersectsBounds(
+    route: LonLat[],
+    bbox: [number, number, number, number],
+  ): boolean {
+    return route.some(
+      ([lon, lat]) => lon >= bbox[0] && lon <= bbox[2] && lat >= bbox[1] && lat <= bbox[3],
+    );
+  }
+
+  private tripUsesDetailTile(): boolean {
+    const bbox = this.detailBounds ?? this.detailTiles.find((tile) => tile.url === this.activeDetailUrl)?.bbox;
+    if (!bbox || this.tripRoute.length < 2) return false;
+    return this.routeIntersectsBounds(this.tripRoute, bbox);
+  }
+
+  private selectDetailTile(): void {
+    const match = this.detailTiles.find((tile) => this.routeIntersectsBounds(this.tripRoute, tile.bbox));
+    const nextUrl = match?.url ?? null;
+    if (nextUrl === this.activeDetailUrl) return;
+    this.activeDetailUrl = nextUrl;
+    this.detailReady = false;
+    this.detailLoading = null;
+    this.detailTile = null;
+    this.detailBounds = match?.bbox ?? null;
+    if (this.detailLayer) {
+      this.scene.remove(this.detailLayer);
+      this.detailLayer = null;
+    }
   }
 
   private replaceLinePositions(lines: LineSegments2, positions: number[]): void {
@@ -1590,7 +1695,7 @@ export class GlobeEngine {
     const distance = this.camera.position.length();
     if (!this.midWanted && distance < MID_DISTANCE) this.midWanted = true;
     if (this.midWanted && distance > MID_DISTANCE + LOD_HYSTERESIS) this.midWanted = false;
-    const looking = this.lookingAtCruise();
+    const looking = this.lookingAtCruise() && this.tripUsesDetailTile();
     if (!this.detailWanted && distance < DETAIL_DISTANCE && looking) this.detailWanted = true;
     if (this.detailWanted && (distance > DETAIL_DISTANCE + LOD_HYSTERESIS || !looking)) {
       this.detailWanted = false;
@@ -1712,7 +1817,29 @@ export class GlobeEngine {
     }
   }
 
+  private ensureDetailManifest(): Promise<void> {
+    if (this.detailTiles.length > 0) return Promise.resolve();
+    return this.loadDetailManifest();
+  }
+
+  private async loadDetailManifest(): Promise<void> {
+    try {
+      const response = await fetch(geoUrl("/geo/detail-tiles.json"));
+      if (!response.ok) return;
+      const manifest = (await response.json()) as {
+        tiles?: { url: string; bbox: [number, number, number, number] }[];
+      };
+      if (this.disposed) return;
+      this.detailTiles = manifest.tiles ?? [];
+      this.selectDetailTile();
+      if (this.tripUsesDetailTile()) void this.ensureDetailLayer();
+    } catch {
+      this.detailTiles = [];
+    }
+  }
+
   private ensureDetailLayer(): Promise<void> {
+    if (!this.activeDetailUrl) return Promise.resolve();
     if (this.detailReady || this.detailLoading) {
       return this.detailLoading ?? Promise.resolve();
     }
@@ -1720,20 +1847,49 @@ export class GlobeEngine {
     return this.detailLoading;
   }
 
+  private rebuildDetailLines(): void {
+    if (!this.detailLayer || !this.detailTile) return;
+    const tile = this.detailTile;
+    const replace = (name: string, positions: number[]) => {
+      const lines = this.detailLayer?.getObjectByName(name) as LineSegments2 | undefined;
+      if (lines) this.replaceLinePositions(lines, positions);
+    };
+    replace(
+      "globe-detail-borders",
+      densifyPolylinePositions(
+        clipLinesInsideBounds(detailOutlineLines(tile, this.tripRoute), tile.bbox),
+        OUTLINE_RADIUS,
+      ),
+    );
+    replace(
+      "globe-detail-rivers",
+      densifyPolylinePositions(
+        clipLinesInsideBounds(cruiseRiverOverlay(tile.rivers, tile.riverExtensions, this.tripRoute), tile.bbox),
+        RIVER_RADIUS,
+      ),
+    );
+  }
+
   private async loadDetailLayer(): Promise<void> {
+    const url = this.activeDetailUrl;
+    if (!url) {
+      this.detailLoading = null;
+      return;
+    }
     try {
-      const response = await fetch(geoUrl("/geo/danube-region-10m.json"));
+      const response = await fetch(geoUrl(url));
       if (!response.ok) {
         throw new Error(`Detail outlines failed to load (${response.status}).`);
       }
       const tile = (await response.json()) as DetailTile;
-      if (this.disposed) return;
+      if (this.disposed || this.activeDetailUrl !== url) return;
       const layer = new THREE.Group();
       layer.name = "globe-detail";
+      this.detailTile = tile;
       this.detailBounds = tile.bbox;
       // Detail geometry extends past the tile bbox. Coarse lines resume outside
       // that box, so an unclipped detail stroke draws a second border beside them.
-      const outlineLines = clipLinesInsideBounds(detailOutlineLines(tile), tile.bbox);
+      const outlineLines = clipLinesInsideBounds(detailOutlineLines(tile, this.tripRoute), tile.bbox);
       const borders = this.buildFatSegments(
         densifyPolylinePositions(outlineLines, OUTLINE_RADIUS),
         OUTLINE_COLOR,
@@ -1744,7 +1900,10 @@ export class GlobeEngine {
       borders.name = "globe-detail-borders";
       const rivers = this.buildFatSegments(
         densifyPolylinePositions(
-          clipLinesInsideBounds(cruiseRiverOverlay(tile.rivers, tile.riverExtensions), tile.bbox),
+          clipLinesInsideBounds(
+            cruiseRiverOverlay(tile.rivers, tile.riverExtensions, this.tripRoute),
+            tile.bbox,
+          ),
           RIVER_RADIUS,
         ),
         RIVER_COLOR,

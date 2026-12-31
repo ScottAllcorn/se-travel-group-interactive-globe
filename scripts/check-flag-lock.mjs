@@ -6,11 +6,22 @@ import { flyToTrip } from "./fly-to-trip.mjs";
 const baseUrl = process.env.GLOBE_BASE_URL || "http://127.0.0.1:8787";
 const LIMIT_PX = 2;
 
-const stops = [
+let stops = [
   { name: "Vienna", lon: 16.407493, lat: 48.227097 },
   { name: "Budapest", lon: 19.049199, lat: 47.490694 },
   { name: "Krems", lon: 15.58, lat: 48.398863 },
 ];
+
+async function loadTripStops(page) {
+  if (!process.env.GLOBE_TEST_TRIP) return;
+  const payload = await page.evaluate(async () => {
+    const response = await fetch("/api/trips", { cache: "no-store" });
+    return response.json();
+  });
+  const tripStops = payload.trips?.[0]?.stops ?? [];
+  if (tripStops.length === 0) throw new Error("The test trip has no stops.");
+  stops = tripStops.map((stop) => ({ name: stop.name, lon: stop.lon, lat: stop.lat }));
+}
 
 const viewports = [
   { name: "1440x900", width: 1440, height: 900, touch: false },
@@ -751,7 +762,7 @@ async function measureVisible(page, scenario) {
     }
   }
   if (checked === 0) {
-    console.log(`${scenario}: no Vienna/Budapest/Krems flag visible`);
+    console.log(`${scenario}: no measured stop flag visible`);
     return { checked, worst: 0 };
   }
   record(scenario, worst);
@@ -847,6 +858,7 @@ for (const viewport of viewports) {
       console.log(`${viewport.name}: initial load timed out, retrying`);
     }
   }
+  await loadTripStops(page);
   await flyToTrip(page);
   await page.evaluate(() => document.querySelector("canvas").globeSurface.flagLockDebug(true));
   const layout = await page.evaluate(() => {
@@ -961,21 +973,21 @@ for (const viewport of viewports) {
     await setView(page, "map");
     await visitStop(page, stops[0], 1.035);
     const point = await stopFlag(page, stops[0]);
-    if (!point) fail("Scott scenario: Vienna was not on screen");
+    if (!point) fail(`Scott scenario: ${stops[0].name} was not on screen`);
     else {
-      await measureVisible(page, `${viewport.name} dpr${deviceScaleFactor} Scott Vienna close before drag`);
+      await measureVisible(page, `${viewport.name} dpr${deviceScaleFactor} Scott ${stops[0].name} close before drag`);
       await page.evaluate(() => {
         window.__flagLockPointerType = "";
       });
       await page.mouse.move(point.x, point.y);
       await page.mouse.down();
-      await assertMousePointer(page, `${viewport.name} Scott Vienna drag`);
+      await assertMousePointer(page, `${viewport.name} Scott ${stops[0].name} drag`);
       await page.mouse.move(point.x + 140, point.y, { steps: 8 });
-      await measureVisible(page, `${viewport.name} dpr${deviceScaleFactor} Scott Vienna close mid-drag`);
+      await measureVisible(page, `${viewport.name} dpr${deviceScaleFactor} Scott ${stops[0].name} close mid-drag`);
       await page.mouse.move(point.x + 320, point.y, { steps: 12 });
       await page.mouse.up();
       await waitForInertia(page);
-      await measureVisible(page, `${viewport.name} dpr${deviceScaleFactor} Scott Vienna close after left-to-right drag`);
+      await measureVisible(page, `${viewport.name} dpr${deviceScaleFactor} Scott ${stops[0].name} close after left-to-right drag`);
     }
   }
 
@@ -1002,4 +1014,4 @@ if (failed) {
   console.error("Flag lock checks failed.");
   process.exit(1);
 }
-console.log("Visible Vienna, Budapest, and Krems flags stayed within 2 px of the rendered route.");
+console.log("Visible stop flags stayed within 2 px of the rendered route.");
