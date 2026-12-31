@@ -766,6 +766,41 @@ async function checkNeighborLabels() {
       failed = true;
     }
   }
+  const hungary = phoneLabels.find((label) => label.name === "Hungary" && label.opacity >= 0.4);
+  if (hungary && phoneTrip?.route?.length) {
+    const routeClearance = await phonePage.evaluate(({ route, rect }) => {
+      const stage = document.querySelector(".globe-stage").getBoundingClientRect();
+      const surface = document.querySelector("canvas").globeSurface;
+      let best = Number.POSITIVE_INFINITY;
+      let previous = null;
+      for (const [lon, lat] of route) {
+        const point = surface.project(lon, lat, 1.0025);
+        if (!point) {
+          previous = null;
+          continue;
+        }
+        const current = { x: point.x - stage.left, y: point.y - stage.top };
+        if (previous) {
+          const steps = Math.max(1, Math.ceil(Math.hypot(current.x - previous.x, current.y - previous.y)));
+          for (let step = 0; step <= steps; step += 1) {
+            const t = step / steps;
+            const x = previous.x + (current.x - previous.x) * t;
+            const y = previous.y + (current.y - previous.y) * t;
+            const cx = Math.min(Math.max(x, rect.x), rect.x + rect.w);
+            const cy = Math.min(Math.max(y, rect.y), rect.y + rect.h);
+            best = Math.min(best, Math.hypot(x - cx, y - cy));
+          }
+        }
+        previous = current;
+      }
+      return best;
+    }, { route: phoneTrip.route, rect: hungary.rect });
+    console.log(`mobile: Hungary route clearance ${routeClearance.toFixed(1)} px`);
+    if (!(routeClearance >= 12)) {
+      console.error(`mobile: Hungary label is ${routeClearance.toFixed(1)} px from the Danube route`);
+      failed = true;
+    }
+  }
   await phonePage.screenshot({ path: artifactPath("phone_map_trip_country_labels.png") });
   await phone.close();
 }
@@ -841,6 +876,122 @@ async function dragGlobe(page, dx) {
   await page.waitForTimeout(80);
 }
 
+async function checkDesktopMidBorders() {
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    deviceScaleFactor: 1,
+  });
+  const page = await context.newPage();
+  await loginWorld(page);
+  for (let step = 0; step < 16; step += 1) {
+    const view = await page.evaluate(() => {
+      const canvas = document.querySelector("canvas");
+      const stage = document.querySelector(".globe-stage").getBoundingClientRect();
+      const point = canvas.globeSurface.project(9.6126, 51.0408);
+      return {
+        point,
+        cx: Number(canvas.dataset.globeCx),
+        cy: Number(canvas.dataset.globeCy),
+        stageLeft: stage.left,
+        stageTop: stage.top,
+      };
+    });
+    if (view.point) {
+      const dx = view.point.x - view.stageLeft - view.cx;
+      const dy = view.point.y - view.stageTop - view.cy;
+      if (Math.hypot(dx, dy) < 48) break;
+      const box = await page.locator("canvas").boundingBox();
+      await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+      await page.mouse.down();
+      await page.mouse.move(
+        box.x + box.width * 0.5 - Math.max(-180, Math.min(180, dx)),
+        box.y + box.height * 0.5 - Math.max(-120, Math.min(120, dy)),
+        { steps: 8 },
+      );
+      await page.mouse.up();
+      await page.waitForTimeout(160);
+    } else {
+      await dragGlobe(page, -140);
+    }
+  }
+  for (let step = 0; step < 40; step += 1) {
+    const span = await page.evaluate(() => Number(document.querySelector("canvas").dataset.viewSpanKm || "0"));
+    if (span > 0 && span <= 7800 && span >= 7000) break;
+    const box = await page.locator("canvas").boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    const delta = span > 10000 || span === 0 ? -80 : span > 7800 ? -40 : 40;
+    await page.mouse.wheel(0, delta);
+    await page.waitForTimeout(180);
+  }
+  await page.waitForTimeout(300);
+  const span = await page.evaluate(() => Number(document.querySelector("canvas").dataset.viewSpanKm || "0"));
+  const labels = await page.evaluate(() =>
+    [...document.querySelectorAll(".country-label")]
+      .filter((node) => Number(getComputedStyle(node).opacity) >= 0.4)
+      .map((node) => {
+        const box = node.getBoundingClientRect();
+        const stage = document.querySelector(".globe-stage").getBoundingClientRect();
+        return {
+          name: node.getAttribute("data-country"),
+          rect: { x: box.left - stage.left, y: box.top - stage.top, w: box.width, h: box.height },
+        };
+      }),
+  );
+  console.log(`desktop mid: span ${span.toFixed(1)} km, visible ${labels.map((label) => label.name).join(", ") || "none"}`);
+  if (!(span > 0 && span < 9000)) {
+    console.error(`desktop mid: span ${span.toFixed(1)} km was not near 7,600 km`);
+    failed = true;
+  }
+  const germany = labels.find((label) => label.name === "Germany");
+  if (!germany) {
+    console.error("desktop mid: Germany was missing near 7,600 km");
+    failed = true;
+  }
+  for (const label of labels) {
+    const country = atlas.countries.find((entry) => entry.name === label.name);
+    if (!country) continue;
+    const rings = country.polygons.flatMap((polygon) => polygon);
+    const clearance = await page.evaluate(({ borderRings, rect }) => {
+      const stage = document.querySelector(".globe-stage").getBoundingClientRect();
+      const surface = document.querySelector("canvas").globeSurface;
+      let best = Number.POSITIVE_INFINITY;
+      const hitsRect = (x, y) => x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h;
+      for (const ring of borderRings) {
+        let previous = null;
+        for (const [lon, lat] of ring) {
+          const point = surface.project(lon, lat, 1.0035);
+          if (!point) {
+            previous = null;
+            continue;
+          }
+          const current = { x: point.x - stage.left, y: point.y - stage.top };
+          if (previous) {
+            const steps = Math.max(1, Math.ceil(Math.hypot(current.x - previous.x, current.y - previous.y)));
+            for (let step = 0; step <= steps; step += 1) {
+              const t = step / steps;
+              const x = previous.x + (current.x - previous.x) * t;
+              const y = previous.y + (current.y - previous.y) * t;
+              if (hitsRect(x, y)) return 0;
+              const cx = Math.min(Math.max(x, rect.x), rect.x + rect.w);
+              const cy = Math.min(Math.max(y, rect.y), rect.y + rect.h);
+              best = Math.min(best, Math.hypot(x - cx, y - cy));
+            }
+          }
+          previous = current;
+        }
+      }
+      return best;
+    }, { borderRings: rings, rect: label.rect });
+    console.log(`desktop mid: ${label.name} border clearance ${clearance.toFixed(1)} px`);
+    if (!(clearance > 0)) {
+      console.error(`desktop mid: ${label.name} label crosses its border`);
+      failed = true;
+    }
+  }
+  await page.screenshot({ path: artifactPath("desktop_mid_country_labels.png") });
+  await context.close();
+}
+
 async function checkDesktopWorldLabels() {
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
@@ -898,21 +1049,8 @@ async function checkDesktopWorldLabels() {
     }
   }
   await page.waitForTimeout(300);
-  // The farthest world view can hide a route-country name behind clustered flags.
-  // One zoom step in is where that name used to appear, and border hiding must
-  // not delay it. When Germany is a route country, that name is the one checked.
-  for (let step = 0; step < 6; step += 1) {
-    const span = await page.evaluate(() => Number(document.querySelector("canvas").dataset.viewSpanKm || "0"));
-    const shown = await page.evaluate((countryName) => {
-      const label = document.querySelector(`.country-label[data-country="${countryName}"]`);
-      return label ? Number(getComputedStyle(label).opacity) : 0;
-    }, focus.name);
-    if (shown >= 0.4 || span < 4800) break;
-    const box = await page.locator("canvas").boundingBox();
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.wheel(0, -180);
-    await page.waitForTimeout(220);
-  }
+  // The world view facing Europe must show the route-country name. The cluster
+  // badge sits over central Europe and must not suppress Germany.
   const labels = await page.evaluate(() =>
     [...document.querySelectorAll(".country-label")]
       .filter((node) => Number(getComputedStyle(node).opacity) >= 0.4)
@@ -1031,6 +1169,7 @@ for (const viewport of viewports) {
 }
 await checkNeighborLabels();
 await checkDesktopWorldLabels();
+await checkDesktopMidBorders();
 await checkWorldLimbLabels();
 {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });

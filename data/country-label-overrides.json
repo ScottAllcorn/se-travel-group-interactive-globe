@@ -9,6 +9,18 @@
   },
   "Hungary": {
     "phoneLon": 19.35,
-    "phoneLat": 47.0
+    "phoneLat": 46.8
+  },
+  "Italy": {
+    "lon": 9.581,
+    "lat": 44.911
+  },
+  "Poland": {
+    "lon": 19.134,
+    "lat": 51.551
+  },
+  "Romania": {
+    "lon": 24.971,
+    "lat": 45.384
   }
 }

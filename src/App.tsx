@@ -780,8 +780,12 @@ function placeFixedCountryLabels(
         (marker) => marker.visible && overlapArea(box, inflateRect(flagObstacleRect(marker), 3)) > 0,
       );
       const hitsCluster = clusters.some((cluster) => {
-        const badge = { x: cluster.x - 22, y: cluster.y - 44, w: 44, h: 44 };
-        return overlapArea(box, inflateRect(badge, 4)) > 0;
+        // The 44 px cluster button is a hit target. On desktop the drawn badge
+        // is the 16 px disc, and the larger box was hiding Germany on the world view.
+        const badge = phone
+          ? { x: cluster.x - 22, y: cluster.y - 44, w: 44, h: 44 }
+          : { x: cluster.x - 8, y: cluster.y - 38, w: 16, h: 16 };
+        return overlapArea(box, inflateRect(badge, phone ? 4 : 0)) > 0;
       });
       const hitsStop = [...labels.values()].some(
         (label) =>
@@ -791,16 +795,25 @@ function placeFixedCountryLabels(
       const hitsOther = placed.some(
         (other) => other.opacity > 0.05 && overlapArea(box, { x: other.x - other.w / 2, y: other.y - other.h / 2, w: other.w, h: other.h }) > 0,
       );
-      // Desktop label timing stays as it was. Border clearance is a phone rule:
-      // at world zoom a desktop name is wider than the country, and hiding those
-      // names removed labels such as Germany from the world view.
-      const hitsBorder = phone && rectHitsBorders(box, borders, 22);
+      // World-view desktop names are wider than the country, so border hiding
+      // stays off there. Around 7,600 km the name fits, and a label that crosses
+      // its border is hidden. A pad would hide Germany, whose name clears the
+      // border by about 1.5 px at that zoom. Phone labels keep the wider border pad.
+      const desktopWorld = !phone && (viewSpanKm === 0 || viewSpanKm >= 12000);
+      const desktopMid = !phone && viewSpanKm > 0 && viewSpanKm < 12000;
+      const hitsBorder =
+        (phone && rectHitsBorders(box, borders, 22)) ||
+        (desktopMid && rectHitsBorders(box, borders, 0));
+      // On the desktop world view the route and the cluster badge sit inside
+      // the route-country names. Those names stay on their anchors and fade
+      // only for flags, stop labels, chrome, and other country names.
+      const keepWorldRouteName = desktopWorld && country.role !== "neighbor";
       return (
         hitsFlag ||
-        hitsCluster ||
+        (!keepWorldRouteName && hitsCluster) ||
         hitsStop ||
         hitsOther ||
-        rectHitsRoute(box, route, 12) ||
+        (!keepWorldRouteName && rectHitsRoute(box, route, 12)) ||
         hitsChrome(box, chrome) ||
         hitsBorder
       );
@@ -1015,7 +1028,7 @@ export function App({
       trip.route,
       trip.stops.map((stop) => [stop.lon, stop.lat]),
     );
-    return phoneLayout ? applyPhoneLabelAnchors(atlas, anchors) : anchors;
+    return applyPhoneLabelAnchors(atlas, anchors);
   }, [trip, atlas, phoneLayout]);
   const overlay = useMemo<TripOverlay | null>(() => {
     if (!trip) return null;

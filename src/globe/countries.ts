@@ -308,6 +308,7 @@ function labelAnchor(
   return { lon: pole[0], lat: pole[1] };
 }
 
+/** Use the pinned phone anchor on every layout when one is set. */
 export function applyPhoneLabelAnchors(
   atlas: CountryAtlas,
   anchors: CountryLabelAnchor[],
