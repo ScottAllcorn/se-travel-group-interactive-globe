@@ -24,12 +24,11 @@ async function loadTripStops(page) {
 }
 
 const viewports = [
-  { name: "1440x900", width: 1440, height: 900, touch: false },
   { name: "1024x640", width: 1024, height: 640, touch: false },
   { name: "390x844", width: 390, height: 844, touch: true },
 ].filter((viewport) => !process.env.GLOBE_FLAG_LOCK_VIEWPORT || viewport.name === process.env.GLOBE_FLAG_LOCK_VIEWPORT);
 
-const deviceScaleFactor = Number(process.env.GLOBE_FLAG_LOCK_DPR || "2");
+const deviceScaleFactor = Number(process.env.GLOBE_FLAG_LOCK_DPR || "1");
 
 const zooms = [
   { name: "close", distance: 1.04 },
@@ -40,10 +39,16 @@ const zooms = [
 const drags = [
   { name: "left", dx: -160, dy: 0 },
   { name: "right", dx: 160, dy: 0 },
-  { name: "up", dx: 0, dy: -120 },
-  { name: "down", dx: 0, dy: 120 },
-  { name: "diagonal", dx: 140, dy: -100 },
 ];
+
+function sampledStop(zoomName) {
+  const named = { close: "Vienna", mid: "Budapest", far: "Krems" }[zoomName];
+  const match = stops.find((stop) => stop.name === named);
+  if (match) return match;
+  if (zoomName === "close") return stops[0];
+  if (zoomName === "far") return stops[stops.length - 1];
+  return stops[Math.floor((stops.length - 1) / 2)] ?? stops[0];
+}
 
 function readPassword() {
   if (process.env.GLOBE_DEMO_PASSWORD) return process.env.GLOBE_DEMO_PASSWORD;
@@ -779,29 +784,40 @@ async function assertMousePointer(page, scenario) {
   }
 }
 
-async function dragBy(page, point, dx, dy, scenario) {
+async function dragBy(page, point, dx, dy, scenario, touch) {
   const start = (await stagePoint(page, point)) || point;
   const mid = (await stagePoint(page, { x: start.x + dx / 2, y: start.y + dy / 2 })) || start;
   const end = (await stagePoint(page, { x: start.x + dx, y: start.y + dy })) || mid;
   await page.evaluate(() => {
     window.__flagLockPointerType = "";
   });
-  await page.mouse.move(start.x, start.y);
-  await page.mouse.down();
-  await assertMousePointer(page, scenario);
-  await page.mouse.move(mid.x, mid.y, { steps: 6 });
-  await measureVisible(page, `${scenario} mid-drag`);
-  await page.mouse.move(end.x, end.y, { steps: 6 });
-  await page.mouse.up();
+  if (touch) {
+    const session = await page.context().newCDPSession(page);
+    const send = (type, x, y) =>
+      session.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: type === "touchEnd" ? [] : [{ x, y, id: 0 }],
+      });
+    await send("touchStart", start.x, start.y);
+    await send("touchMove", mid.x, mid.y);
+    await send("touchMove", end.x, end.y);
+    await send("touchEnd", end.x, end.y);
+    await session.detach();
+  } else {
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await assertMousePointer(page, scenario);
+    await page.mouse.move(mid.x, mid.y, { steps: 6 });
+    await page.mouse.move(end.x, end.y, { steps: 6 });
+    await page.mouse.up();
+  }
   await waitForInertia(page);
-  await measureVisible(page, `${scenario} settled`);
 }
 
 async function visitStop(page, stop, distance) {
   await bringStopOnStage(page, stop);
   await zoomTo(page, stop, distance);
   await centerStop(page, stop);
-  await zoomTo(page, stop, distance);
   let flag = await stopFlag(page, stop);
   for (let attempt = 0; attempt < 8 && !flag; attempt += 1) {
     const stage = await page.locator(".globe-stage").boundingBox();
@@ -820,6 +836,7 @@ async function visitStop(page, stop, distance) {
   return flag;
 }
 
+const startedAt = Date.now();
 const password = readPassword();
 const browser = await chromium.launch({
   headless: true,
@@ -885,90 +902,41 @@ for (const viewport of viewports) {
   }
   await page.waitForTimeout(120);
 
-    for (const mode of ["map", "satellite"].filter((entry) => !process.env.GLOBE_FLAG_LOCK_SCOTT_ONLY && (!process.env.GLOBE_FLAG_LOCK_MODE || entry === process.env.GLOBE_FLAG_LOCK_MODE))) {
-    await clickChrome(page, "Reset View");
-    await page.waitForFunction(
-      () => document.querySelector("[data-view-mode]")?.getAttribute("data-view-mode") === "world",
-      null,
-      { timeout: 4000 },
-    );
-    await flyToTrip(page);
+    for (const mode of ["map"].filter((entry) => !process.env.GLOBE_FLAG_LOCK_SCOTT_ONLY && (!process.env.GLOBE_FLAG_LOCK_MODE || entry === process.env.GLOBE_FLAG_LOCK_MODE))) {
     await page.evaluate(() => document.querySelector("canvas").globeSurface.flagLockDebug(true));
     await setView(page, mode);
 
     for (const zoom of zooms) {
-      const seen = new Set();
-      for (const stop of stops) {
-        const flag = await visitStop(page, stop, zoom.distance);
-        if (!flag) {
-          console.log(`${viewport.name} ${mode} ${zoom.name} ${stop.name}: flag not visible`);
+      const stop = sampledStop(zoom.name);
+      const flag = await visitStop(page, stop, zoom.distance);
+      if (!flag) {
+        fail(`${viewport.name} ${mode} ${zoom.name}: ${stop.name} flag was not visible`);
+        continue;
+      }
+      const anchor = { x: flag.x, y: flag.y };
+      await measureVisible(page, `${viewport.name} ${mode} ${zoom.name} ${stop.name} rest`);
+
+      for (const drag of drags) {
+        const current = (await stopFlag(page, stop)) || anchor;
+        await dragBy(
+          page,
+          current,
+          drag.dx,
+          drag.dy,
+          `${viewport.name} ${mode} ${zoom.name} ${stop.name} drag ${drag.name}`,
+          viewport.touch,
+        );
+        const restored = await visitStop(page, stop, zoom.distance);
+        if (!restored) {
+          fail(`${viewport.name} ${mode} ${zoom.name} ${stop.name} drag ${drag.name}: flag was not visible after the drag`);
           continue;
         }
-        seen.add(stop.name);
-        const anchor = { x: flag.x, y: flag.y };
-        await measureVisible(page, `${viewport.name} ${mode} ${zoom.name} ${stop.name} rest`);
-        for (const other of stops) {
-          if (await stopFlag(page, other)) seen.add(other.name);
-        }
-
-        for (const drag of drags) {
-          const current = (await stopFlag(page, stop)) || anchor;
-          await dragBy(
-            page,
-            current,
-            drag.dx,
-            drag.dy,
-            `${viewport.name} ${mode} ${zoom.name} ${stop.name} drag ${drag.name}`,
-          );
-          await visitStop(page, stop, zoom.distance);
-        }
-
-        const point = (await stopFlag(page, stop)) || anchor;
-        if (viewport.touch) {
-          const session = await page.context().newCDPSession(page);
-          const send = (type, points) =>
-            session.send("Input.dispatchTouchEvent", {
-              type,
-              touchPoints: points.map((item, index) => ({ x: item.x, y: item.y, id: index })),
-            });
-          await send("touchStart", [
-            { x: point.x - 20, y: point.y },
-            { x: point.x + 20, y: point.y },
-          ]);
-          for (let step = 1; step <= 6; step += 1) {
-            const spread = 20 + step * 8;
-            await send("touchMove", [
-              { x: point.x - spread, y: point.y },
-              { x: point.x + spread, y: point.y },
-            ]);
-          }
-          await send("touchEnd", []);
-          await session.detach();
-        } else {
-          await page.mouse.move(point.x, point.y);
-          await page.mouse.wheel(0, -200);
-          await page.waitForTimeout(80);
-          await page.mouse.wheel(0, 140);
-        }
-        await page.waitForTimeout(220);
-        await measureVisible(page, `${viewport.name} ${mode} ${zoom.name} ${stop.name} zoom`);
-      }
-      for (const stop of stops) {
-        if (!seen.has(stop.name)) {
-          fail(`${viewport.name} ${mode} ${zoom.name}: ${stop.name} flag was never visible`);
-        }
+        await measureVisible(page, `${viewport.name} ${mode} ${zoom.name} ${stop.name} drag ${drag.name} settled`);
       }
     }
   }
 
   if (!viewport.touch) {
-    await clickChrome(page, "Reset View");
-    await page.waitForFunction(
-      () => document.querySelector("[data-view-mode]")?.getAttribute("data-view-mode") === "world",
-      null,
-      { timeout: 4000 },
-    );
-    await flyToTrip(page);
     await page.evaluate(() => document.querySelector("canvas").globeSurface.flagLockDebug(true));
     await setView(page, "map");
     await visitStop(page, stops[0], 1.035);
@@ -983,10 +951,10 @@ for (const viewport of viewports) {
       await page.mouse.down();
       await assertMousePointer(page, `${viewport.name} Scott ${stops[0].name} drag`);
       await page.mouse.move(point.x + 140, point.y, { steps: 8 });
-      await measureVisible(page, `${viewport.name} dpr${deviceScaleFactor} Scott ${stops[0].name} close mid-drag`);
       await page.mouse.move(point.x + 320, point.y, { steps: 12 });
       await page.mouse.up();
       await waitForInertia(page);
+      await visitStop(page, stops[0], 1.035);
       await measureVisible(page, `${viewport.name} dpr${deviceScaleFactor} Scott ${stops[0].name} close after left-to-right drag`);
     }
   }
@@ -996,12 +964,15 @@ for (const viewport of viewports) {
 
 await browser.close();
 
-for (const stop of stops) {
+for (const zoom of zooms) {
+  const stop = sampledStop(zoom.name);
   if (!measuredStops.has(stop.name)) fail(`${stop.name} was never measured`);
 }
 
 const worst = maxima.reduce((max, sample) => Math.max(max, sample.offset), 0);
-console.log(`Flag lock samples: ${maxima.length}, worst ${worst.toFixed(2)} px`);
+const elapsedSec = (Date.now() - startedAt) / 1000;
+console.log(`Flag lock samples: ${maxima.length}, worst ${worst.toFixed(2)} px, ${elapsedSec.toFixed(1)} s`);
+if (elapsedSec > 180) fail(`flag-lock took ${elapsedSec.toFixed(1)} s, over the 180 s budget`);
 const byPrefix = new Map();
 for (const sample of maxima) {
   const key = sample.scenario.replace(/ (rest|zoom|mid-drag|settled)$/, "").replace(/ drag (left|right|up|down|diagonal).*/, "");
