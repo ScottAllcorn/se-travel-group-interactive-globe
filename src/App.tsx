@@ -22,6 +22,7 @@ import {
   setRouteClip,
 } from "./globe/routeIndex";
 import { clusterFlags, clusterTripLabel, type FlagCluster } from "./globe/flagClusters";
+import { LINE_RADIUS } from "./globe/geo";
 import { greetingFor, msUntilGreetingChange, signedInGreetingName } from "./core/greeting";
 
 type SourceLink = { name: string; url: string };
@@ -274,7 +275,9 @@ function projectCountryBorders(
 ): ScreenPoint[][] {
   const canvas = document.querySelector("canvas") as
     | (HTMLCanvasElement & {
-        globeSurface?: { project: (lon: number, lat: number) => { x: number; y: number } | null };
+        globeSurface?: {
+          project: (lon: number, lat: number, radius?: number) => { x: number; y: number } | null;
+        };
       })
     | null;
   const project = canvas?.globeSurface?.project;
@@ -285,7 +288,7 @@ function projectCountryBorders(
     for (const ring of polygon) {
       let current: ScreenPoint[] = [];
       for (const [lon, lat] of ring) {
-        const point = project(lon, lat);
+        const point = project(lon, lat, LINE_RADIUS);
         if (!point) {
           if (current.length > 1) rings.push(current);
           current = [];
@@ -766,13 +769,10 @@ function placeFixedCountryLabels(
     // Phones keep the route countries. Neighbor names appear only after a closer zoom.
     if (compact && country.role === "neighbor" && !(viewSpanKm > 0 && viewSpanKm <= 900)) continue;
     const { w, h, fontSize } = countryLabelSize(country, sizes, compact);
-    let x = country.x;
-    let y = country.y;
-    if (phone && stageHeight > 0) {
-      const pad = 8;
-      x = clamp(x, w / 2 + pad, stageWidth - w / 2 - pad);
-      y = clamp(y, h / 2 + pad, stageHeight - h / 2 - pad);
-    }
+    // Keep the name on its projected outline anchor. A screen-space nudge or
+    // edge clamp would slide the label against the border while the globe moves.
+    const x = country.x;
+    const y = country.y;
     const borders = bordersFor(country.name);
     const collidesAt = (cx: number, cy: number) => {
       const box = { x: cx - w / 2, y: cy - h / 2, w, h };
@@ -805,30 +805,7 @@ function placeFixedCountryLabels(
         hitsBorder
       );
     };
-    let collide = collidesAt(x, y);
-    if (phone && collide && stageHeight > 0) {
-      const pad = 8;
-      const candidates: { x: number; y: number; dist: number }[] = [];
-      for (let radius = 4; radius <= 72; radius += 4) {
-        for (let dy = -radius; dy <= radius; dy += 4) {
-          for (let dx = -radius; dx <= radius; dx += 4) {
-            if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius) continue;
-            candidates.push({ x: x + dx, y: y + dy, dist: Math.hypot(dx, dy) });
-          }
-        }
-      }
-      candidates.sort((left, right) => left.dist - right.dist);
-      for (const candidate of candidates) {
-        const nx = clamp(candidate.x, w / 2 + pad, stageWidth - w / 2 - pad);
-        const ny = clamp(candidate.y, h / 2 + pad, stageHeight - h / 2 - pad);
-        if (!collidesAt(nx, ny)) {
-          x = nx;
-          y = ny;
-          collide = false;
-          break;
-        }
-      }
-    }
+    const collide = collidesAt(x, y);
     placed.push({
       id: country.id,
       name: country.name,
@@ -839,7 +816,7 @@ function placeFixedCountryLabels(
       w,
       h,
       opacity:
-        collide || !(country.facing > 0.18)
+        (!phone && collide) || !(country.facing > 0.18)
           ? 0
           : (country.role === "neighbor" ? 0.52 : 0.72) * limbFade(country.facing),
       fontSize,

@@ -138,10 +138,10 @@ const ROUTE_RADIUS = 1.0025;
 // Scenic dashes and scenic flags share the cruise-route radius. A higher
 // scenic radius parallax-shifts the pole off the rendered route.
 const SCENIC_RADIUS = ROUTE_RADIUS;
-// Country names sit on the globe surface. Stop flags must share the route
-// radius: a pole planted at radius 1 parallax-shifts off the raised route,
-// and the gap grows as soon as the stop leaves the view center.
-const MARKER_RADIUS = GLOBE_RADIUS;
+// Country names share the outline radius. A name planted on the globe mesh
+// parallax-shifts off the raised border, and the gap grows as the drag leaves
+// the view center. Stop flags share the route radius for the same reason.
+const MARKER_RADIUS = LINE_RADIUS;
 const LIMB_HIDE = 0.18;
 const LIMB_FULL = 0.34;
 const scratchNormal = new THREE.Vector3();

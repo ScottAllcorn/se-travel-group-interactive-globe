@@ -27,6 +27,7 @@
     "test:view-toggle": "node scripts/check-view-toggle.mjs",
     "test:zoom-coverage": "node scripts/check-zoom-coverage.mjs",
     "test:flag-lock": "node scripts/check-flag-lock.mjs",
+    "test:label-lock": "node scripts/check-label-lock.mjs",
     "test:satellite-seams": "node scripts/check-satellite-seams.mjs",
     "test:satellite-zoom": "node scripts/check-satellite-zoom.mjs",
     "test:greeting": "node --experimental-strip-types scripts/check-greeting.ts",

@@ -14,7 +14,7 @@ Take the route from OpenStreetMap. Record the relation id, which members were us
 
 The globe labels every country the route passes through, plus every country that shares a land border with those countries. Anchors are computed from the country polygons, with any per-country override kept in `data/country-label-overrides.json`.
 
-Check the route-country labels and the neighbor labels. Each anchor must sit inside its country and clear of the borders. On a 390 px phone in Map View at the default trip view, every visible country label stays at least 8 px from its border. `npm run test:country-labels` covers that phone case.
+Check the route-country labels and the neighbor labels. Each anchor must sit inside its country and clear of the borders. On a 390 px phone in Map View at the default trip view, every visible country label stays at least 8 px from its border. `npm run test:country-labels` covers that phone case. Country names stay locked to the outline radius while the globe is dragged. `npm run test:label-lock` checks that lock at 430 px, 390 px, and desktop.
 
 ## Pop-Up Facts
 
@@ -27,6 +27,7 @@ Run these against the live URL after deploy. Set `GLOBE_BASE_URL` to that URL an
 ```bash
 export GLOBE_BASE_URL=https://interactive-globe.setravelgroup.workers.dev
 npm run test:flag-lock
+npm run test:label-lock
 npm run test:zoom
 npm run test:zoom-coverage
 npm run test:satellite
@@ -36,7 +37,7 @@ npm run test:country-labels
 npm run test:gestures
 ```
 
-`test:flag-lock` requires each visible flag to stay under 2 px from the rendered route. `test:gestures` covers the phone widths, including 390 px and a small phone at 360 px. Also check a 430 px phone view for flags, labels, and the trip framing.
+`test:flag-lock` requires each visible flag to stay under 2 px from the rendered route. `test:label-lock` requires each visible country label to stay under 2 px from its outline-radius anchor during drag and inertia. `test:gestures` covers the phone widths, including 390 px and a small phone at 360 px. Also check a 430 px phone view for flags, labels, and the trip framing.
 
 ## Seed, Deploy, And Sample Removal
 
