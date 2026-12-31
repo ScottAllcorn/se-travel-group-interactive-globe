@@ -267,6 +267,7 @@ export class GlobeEngine {
   }[] = [];
   private framedDirection: THREE.Vector3 | null = null;
   private framedDistance = 0;
+  private savedPhoneView: THREE.Vector3 | null = null;
   private viewMode: ViewMode = "world";
   private fly: {
     startDir: THREE.Vector3;
@@ -467,6 +468,78 @@ export class GlobeEngine {
 
   cameraDistance(): number {
     return this.camera.position.length();
+  }
+
+  panByPixels(dx: number, dy: number): void {
+    this.rotateCameraByPixels(dx, dy);
+    this.emitMarkers();
+  }
+
+  panContentBy(dx: number, dy: number): void {
+    this.applyContentPan(dx, dy);
+    this.emitMarkers();
+  }
+
+  private rotateCameraByPixels(dx: number, dy: number): void {
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+    if (Math.abs(dx) < 0.2 && Math.abs(dy) < 0.2) return;
+    const camera = this.camera;
+    camera.updateMatrixWorld();
+    const height = this.canvas.clientHeight || 1;
+    const distance = camera.position.length();
+    const altitude = Math.max(distance - 1, 0.012);
+    const fov = THREE.MathUtils.degToRad(camera.fov);
+    const worldPerPixel = (2 * altitude * Math.tan(fov / 2)) / height;
+    const yaw = Math.atan2(dx * worldPerPixel, Math.max(altitude, 0.012));
+    const pitch = Math.atan2(dy * worldPerPixel, Math.max(altitude, 0.012));
+    const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+    const up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1).normalize();
+    const rotation = new THREE.Quaternion()
+      .setFromAxisAngle(up, yaw)
+      .multiply(new THREE.Quaternion().setFromAxisAngle(right, pitch));
+    camera.position.applyQuaternion(rotation);
+    camera.up.set(0, 1, 0);
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld();
+  }
+
+  private applyContentPan(dx: number, dy: number): void {
+    const sample = this.tripStops[0];
+    if (!sample) {
+      this.rotateCameraByPixels(-dx, -dy);
+      return;
+    }
+    const before = this.projectSurface(sample.lon, sample.lat);
+    if (!before) {
+      this.rotateCameraByPixels(-dx, -dy);
+      return;
+    }
+    this.rotateCameraByPixels(12, 0);
+    const afterX = this.projectSurface(sample.lon, sample.lat);
+    this.rotateCameraByPixels(-12, 0);
+    this.rotateCameraByPixels(0, 12);
+    const afterY = this.projectSurface(sample.lon, sample.lat);
+    this.rotateCameraByPixels(0, -12);
+    const scaleX = afterX ? (afterX.x - before.x) / 12 : -1;
+    const scaleY = afterY ? (afterY.y - before.y) / 12 : -1;
+    const panX = Math.abs(scaleX) > 0.15 ? dx / scaleX : -dx;
+    const panY = Math.abs(scaleY) > 0.15 ? dy / scaleY : -dy;
+    this.rotateCameraByPixels(panX, panY);
+  }
+
+  savePhoneView(): void {
+    if (this.savedPhoneView) return;
+    this.savedPhoneView = this.camera.position.clone();
+  }
+
+  restorePhoneView(): void {
+    if (!this.savedPhoneView) return;
+    this.camera.position.copy(this.savedPhoneView);
+    this.camera.up.set(0, 1, 0);
+    this.camera.lookAt(0, 0, 0);
+    this.camera.updateMatrixWorld();
+    this.savedPhoneView = null;
+    this.emitMarkers();
   }
 
   inertiaActive(): boolean {
@@ -928,8 +1001,10 @@ export class GlobeEngine {
     let high = Math.max(MAX_DISTANCE, this.frameDistance());
     let best = high;
     const mobile = this.camera.aspect < 1;
-    const padX = mobile ? 0.8 : 0.9;
-    const padY = mobile ? 0.68 : 0.76;
+    const phone = (this.canvas.clientWidth || 0) <= 600;
+    // Phone trip framing keeps about 11% side padding inside the map stage.
+    const padX = phone ? 0.88 : mobile ? 0.8 : 0.9;
+    const padY = phone ? 0.74 : mobile ? 0.68 : 0.76;
 
     for (let step = 0; step < 20; step += 1) {
       const mid = (low + high) / 2;
@@ -974,6 +1049,41 @@ export class GlobeEngine {
     this.controls.target.set(0, 0, 0);
     this.controls.update();
     this.camera.updateMatrixWorld();
+    this.centerPhoneTrip();
+  }
+
+  private centerPhoneTrip(): void {
+    if ((this.canvas.clientWidth || 0) > 600 || this.tripStops.length === 0) return;
+    const width = this.canvas.clientWidth || 1;
+    const height = this.canvas.clientHeight || 1;
+    const fabReserve = 78;
+    const topPad = 36;
+    const targetX = width / 2;
+    const targetY = (topPad + Math.max(topPad + 40, height - fabReserve)) / 2;
+    for (let step = 0; step < 10; step += 1) {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      let count = 0;
+      for (const stop of this.tripStops) {
+        const point = this.projectSurface(stop.lon, stop.lat);
+        if (!point) continue;
+        const flagH = stop.kind === "scenic" ? 34 : 26;
+        minX = Math.min(minX, point.x - 12);
+        maxX = Math.max(maxX, point.x + 12);
+        minY = Math.min(minY, point.y - flagH);
+        maxY = Math.max(maxY, point.y + 4);
+        count += 1;
+      }
+      if (!count) return;
+      const dx = targetX - (minX + maxX) / 2;
+      const dy = targetY - (minY + maxY) / 2;
+      if (Math.hypot(dx, dy) < 1.5) break;
+      this.applyContentPan(dx, dy);
+    }
+    this.framedDirection = this.camera.position.clone().normalize();
+    this.emitMarkers();
   }
 
   private frameWorld(): void {

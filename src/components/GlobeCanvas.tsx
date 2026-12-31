@@ -75,6 +75,10 @@ export function GlobeCanvas({
         viewMode: () => string;
         flagLockDebug: (enabled: boolean) => void;
         hold: (enabled: boolean) => void;
+        panByPixels: (dx: number, dy: number) => void;
+        panContentBy: (dx: number, dy: number) => void;
+        savePhoneView: () => void;
+        restorePhoneView: () => void;
       };
     };
     surface.globeSurface = {
@@ -86,6 +90,10 @@ export function GlobeCanvas({
       viewMode: () => engine.viewModeName(),
       flagLockDebug: (enabled) => engine.setFlagLockDebug(enabled),
       hold: (enabled) => engine.setMeasurementHold(enabled),
+      panByPixels: (dx, dy) => engine.panByPixels(dx, dy),
+      panContentBy: (dx, dy) => engine.panContentBy(dx, dy),
+      savePhoneView: () => engine.savePhoneView(),
+      restorePhoneView: () => engine.restorePhoneView(),
     };
     void engine.start().then(() => {
       engine.setTripOverlay(tripRef.current);

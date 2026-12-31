@@ -959,6 +959,48 @@ export function App({
 
   useEffect(() => {
     if (!phoneLayout) return;
+    const canvas = document.querySelector("canvas") as
+      | (HTMLCanvasElement & {
+          globeSurface?: {
+            panContentBy: (dx: number, dy: number) => void;
+            savePhoneView: () => void;
+            restorePhoneView: () => void;
+          };
+        })
+      | null;
+    const surface = canvas?.globeSurface;
+    if (!surface) return;
+    const sheetOpen = Boolean(openStopId || infoOpen);
+    if (!sheetOpen) {
+      surface.restorePhoneView();
+      return;
+    }
+    if (!namedStopId) return;
+    surface.savePhoneView();
+    const frame = window.requestAnimationFrame(() => {
+      const flag = document.querySelector(`[data-stop-id="${namedStopId}"]`);
+      const cloth = flag?.querySelector(".flag-cloth")?.getBoundingClientRect();
+      const name = flag?.querySelector(".flag-name")?.getBoundingClientRect();
+      const sheet = document.querySelector(".stop-sheet, .map-info-sheet")?.getBoundingClientRect();
+      if (!cloth || !sheet) return;
+      const top = Math.min(cloth.top, name?.top ?? cloth.top);
+      const bottom = Math.max(cloth.bottom, name?.bottom ?? cloth.bottom);
+      const left = Math.min(cloth.left, name?.left ?? cloth.left);
+      const right = Math.max(cloth.right, name?.right ?? cloth.right);
+      const limit = sheet.top - 10;
+      let dy = 0;
+      let dx = 0;
+      if (bottom > limit) dy = limit - bottom;
+      if (top + dy < 8) dy = 8 - top;
+      if (left < 8) dx = 8 - left;
+      if (right + dx > window.innerWidth - 8) dx = window.innerWidth - 8 - right;
+      if (dx || dy) surface.panContentBy(dx, dy);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [phoneLayout, openStopId, infoOpen, namedStopId]);
+
+  useEffect(() => {
+    if (!phoneLayout) return;
     const showToast =
       satellite &&
       (viewMode === "trip" || viewMode === "manual") &&

@@ -192,7 +192,46 @@ for (const viewport of viewports) {
     };
   });
 
+  const framing = await page.evaluate(() => {
+    const stage = document.querySelector(".globe-stage")?.getBoundingClientRect();
+    const fab = document.querySelector(".phone-fab-menu")?.getBoundingClientRect();
+    const flags = [...document.querySelectorAll(".flag-pin-button")].map((node) => {
+      const cloth = node.querySelector(".flag-cloth")?.getBoundingClientRect();
+      const pole = node.querySelector(".flag-pole")?.getBoundingClientRect();
+      if (!cloth || !pole) return null;
+      return {
+        label: node.getAttribute("aria-label") || "",
+        left: Math.min(cloth.left, pole.left),
+        right: Math.max(cloth.right, pole.right),
+        top: Math.min(cloth.top, pole.top),
+        bottom: Math.max(cloth.bottom, pole.bottom),
+      };
+    }).filter(Boolean);
+    return { stage, fab, flags, width: window.innerWidth };
+  });
+  const pad = framing.width * 0.1;
+  const leftMost = Math.min(...framing.flags.map((flag) => flag.left));
+  const rightMost = Math.max(...framing.flags.map((flag) => flag.right));
+  const minPad = Math.min(leftMost, framing.width - rightMost);
+  const topMost = Math.min(...framing.flags.map((flag) => flag.top));
+  const bottomMost = Math.max(...framing.flags.map((flag) => flag.bottom));
+  const usableTop = framing.stage?.top ?? 0;
+  const usableBottom = framing.fab?.top ?? framing.stage?.bottom ?? window.innerHeight;
+  const routeCenter = (topMost + bottomMost) / 2;
+  const usableCenter = (usableTop + usableBottom) / 2;
   check(trip.flags.length >= 7, `${viewport.name}: default trip view shows ${trip.flags.length} flags`);
+  check(
+    leftMost >= pad - 1 && framing.width - rightMost >= pad - 1 && minPad <= framing.width * 0.13 + 1,
+    `${viewport.name}: trip flags keep about 10-12% side padding ${leftMost.toFixed(1)} / ${(framing.width - rightMost).toFixed(1)}`,
+  );
+  check(
+    Math.abs(routeCenter - usableCenter) <= Math.max(36, (usableBottom - usableTop) * 0.12),
+    `${viewport.name}: trip flags are centered in the usable map (${routeCenter.toFixed(1)} vs ${usableCenter.toFixed(1)})`,
+  );
+  check(
+    topMost > usableTop + 8 && bottomMost < usableBottom - 4,
+    `${viewport.name}: trip flags stay between the header and the FAB row`,
+  );
   check(trip.names.length === 0, `${viewport.name}: default trip view hides flag names`);
   check(trip.toast.includes("Use Satellite View For Imagery"), `${viewport.name}: satellite toast is visible`);
   check(trip.credit.includes("OpenStreetMap"), `${viewport.name}: map credit stays on the map`);
@@ -280,6 +319,17 @@ for (const viewport of viewports) {
     await page.waitForTimeout(200);
     const title = await page.locator("#stop-sheet-title").innerText().catch(() => "");
     check(title.includes("Vienna"), `${viewport.name}: Vienna tap opened stop info`);
+    const stopVisible = await page.evaluate(() => {
+      const flag = [...document.querySelectorAll(".flag-pin-button")].find((node) =>
+        (node.getAttribute("aria-label") || "").startsWith("Vienna"),
+      );
+      const cloth = flag?.querySelector(".flag-cloth")?.getBoundingClientRect();
+      const name = flag?.querySelector(".flag-name")?.getBoundingClientRect();
+      const sheetBox = document.querySelector(".stop-sheet")?.getBoundingClientRect();
+      if (!cloth || !name || !sheetBox) return false;
+      return cloth.bottom <= sheetBox.top - 2 && name.bottom <= sheetBox.top - 2 && name.top >= 0;
+    });
+    check(stopVisible, `${viewport.name}: tapped Vienna flag and name stay above the stop sheet`);
     if (await page.locator(".stop-sheet-close").isVisible().catch(() => false)) {
       await page.locator(".stop-sheet-close").click();
       await page.waitForTimeout(150);
@@ -306,6 +356,27 @@ for (const viewport of viewports) {
   check(sheet.text.includes("OpenStreetMap"), `${viewport.name}: info sheet has map credits`);
   check(sheet.text.includes("Sample Data"), `${viewport.name}: info sheet keeps a tiny sample-data marker`);
   check(sheet.names.includes("Vienna"), `${viewport.name}: tapped Vienna name stays visible with the info sheet`);
+  const visibleAboveSheet = await page.evaluate(() => {
+    const flag = [...document.querySelectorAll(".flag-pin-button")].find((node) =>
+      (node.getAttribute("aria-label") || "").startsWith("Vienna"),
+    );
+    const cloth = flag?.querySelector(".flag-cloth")?.getBoundingClientRect();
+    const name = flag?.querySelector(".flag-name")?.getBoundingClientRect();
+    const sheetBox = document.querySelector(".map-info-sheet")?.getBoundingClientRect();
+    if (!cloth || !name || !sheetBox) return { ok: false, reason: "missing flag, name, or sheet" };
+    const clear =
+      cloth.bottom <= sheetBox.top - 2 &&
+      name.bottom <= sheetBox.top - 2 &&
+      cloth.top >= 0 &&
+      name.top >= 0 &&
+      name.left >= 0 &&
+      name.right <= window.innerWidth;
+    return {
+      ok: clear,
+      reason: `cloth ${cloth.top.toFixed(1)}-${cloth.bottom.toFixed(1)}, name ${name.top.toFixed(1)}-${name.bottom.toFixed(1)}, sheet ${sheetBox.top.toFixed(1)}`,
+    };
+  });
+  check(visibleAboveSheet.ok, `${viewport.name}: tapped Vienna flag and name stay above the info sheet (${visibleAboveSheet.reason})`);
   check(inside(sheet.box, sheet.width, sheet.height, 1), `${viewport.name}: info sheet is fully on screen`);
   if (viewport.name === "390") {
     await page.screenshot({ path: `${artifactDir}/390-map-info-flag.png` });
