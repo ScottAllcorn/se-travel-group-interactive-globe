@@ -118,8 +118,11 @@ function ridgeWidth(png, x, y, axis) {
 
 function measureRuns(png, mode = "map") {
   const runs = [];
-  for (let y = 16; y < png.height - 16; y += 2) {
-    for (let x = 16; x < png.width - 16; x += 2) {
+  // Close satellite borders are thin, so sample every pixel. A stride of 2
+  // sometimes found fewer than 20 ridges and the median flipped to 1.50 px.
+  const stride = mode === "satellite" ? 1 : 2;
+  for (let y = 16; y < png.height - 16; y += stride) {
+    for (let x = 16; x < png.width - 16; x += stride) {
       if (nearGold(png, x, y)) continue;
       const [r, g, b] = pixel(png, x, y);
       const center = luminance(png, x, y);
@@ -133,7 +136,8 @@ function measureRuns(png, mode = "map") {
           ? "v"
           : "h";
         const width = ridgeWidth(png, x, y, axis);
-        if (width >= 1 && width <= 6) runs.push(width);
+        // Widths above 4 device px are joints and bright imagery, not the stroke.
+        if (width >= 1 && width <= 4) runs.push(width);
         continue;
       }
       // Muted beige borders and pale rivers on the black map. Gold route edges

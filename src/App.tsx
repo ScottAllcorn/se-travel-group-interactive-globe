@@ -4,6 +4,7 @@ import { GlobeCanvas } from "./components/GlobeCanvas";
 import {
   applyPhoneLabelAnchors,
   countriesAlongTrip,
+  displayCountryName,
   loadCountryAtlas,
   type CountryAtlas,
   type CountryLabelAnchor,
@@ -711,7 +712,7 @@ function countryLabelSize(
   sizes: Record<string, LabelSize>,
   compact: boolean,
 ): { w: number; h: number; fontSize: number } {
-  const text = country.name.toUpperCase();
+  const text = displayCountryName(country.name).toUpperCase();
   const fontSize = compact ? Math.min(country.fontSize, 10) : country.fontSize;
   const tracking = compact ? 0.04 : 0.22;
   const measured = sizes[country.name];
@@ -790,7 +791,10 @@ function placeFixedCountryLabels(
       const hitsOther = placed.some(
         (other) => other.opacity > 0.05 && overlapArea(box, { x: other.x - other.w / 2, y: other.y - other.h / 2, w: other.w, h: other.h }) > 0,
       );
-      const hitsBorder = rectHitsBorders(box, borders, phone ? 22 : BORDER_CLEAR_PX);
+      // Desktop label timing stays as it was. Border clearance is a phone rule:
+      // at world zoom a desktop name is wider than the country, and hiding those
+      // names removed labels such as Germany from the world view.
+      const hitsBorder = phone && rectHitsBorders(box, borders, 22);
       return (
         hitsFlag ||
         hitsCluster ||
@@ -1449,7 +1453,7 @@ export function App({
                   letterSpacing: stageSize.width < 760 ? "0.04em" : "0.22em",
                 }}
               >
-                {country.name}
+                {displayCountryName(country.name)}
               </span>
             ))}
           </div>
@@ -1469,7 +1473,7 @@ export function App({
                 fontSize: country.fontSize,
               }}
             >
-              {country.name}
+              {displayCountryName(country.name)}
             </div>
           ))}
           {clusteredView

@@ -173,7 +173,7 @@ const ROUTE_STEP_PX = 18;
 const ROUTE_MAX_POINTS = 2048;
 const SCENIC_CORE_WIDTH = 2;
 const SCENIC_CASING_WIDTH = 3.1;
-// Long enough to read as a dash, short enough that framed mobile Wachau still shows two.
+// Long enough to read as a dash, short enough that a framed phone scenic stretch still shows two.
 const SCENIC_DASH_PX = 6;
 const SCENIC_GAP_PX = 6;
 const DETAIL_DISTANCE = 2.05;
@@ -1716,6 +1716,8 @@ export class GlobeEngine {
     const lod = this.detailFade > 0.5 ? "10m" : this.midFade > 0.5 ? "50m" : "110m";
     this.canvas.dataset.lineLod = lod;
     this.canvas.dataset.coarseLayer = this.worldLines?.visible ? "1" : "0";
+    this.canvas.dataset.midFade = this.midFade.toFixed(2);
+    this.canvas.dataset.detailFade = this.detailFade.toFixed(2);
     this.canvas.dataset.outlineWidth = OUTLINE_WIDTH.toFixed(2);
   }
 
@@ -1749,10 +1751,11 @@ export class GlobeEngine {
       const lines = object as LineSegments2;
       const material = lines.material as LineMaterial | undefined;
       if (!material || Array.isArray(material)) return;
-      const imagery = this.satellite.getOpacity() > 0.15;
       const base = material.userData.baseOpacity as number | undefined;
       if (base === undefined) return;
-      material.opacity = (imagery ? Math.min(1, base + 0.12) : base) * fade;
+      // White satellite borders stay at the map opacity. The old +0.12 boost
+      // brightened the fringe until the close stroke measured 1.50 CSS px.
+      material.opacity = base * fade;
       material.transparent = true;
     });
   }
@@ -1768,7 +1771,7 @@ export class GlobeEngine {
       const imageryColor = base === 0xd7e7f2 ? 0xd7f3ff : 0xffffff;
       material.color.set(imagery ? imageryColor : base);
       if (baseOpacity !== undefined) {
-        material.opacity = imagery ? Math.min(1, baseOpacity + 0.12) : baseOpacity;
+        material.opacity = baseOpacity;
       }
     }
     this.canvas.dataset.satelliteOpacity = opacity.toFixed(2);

@@ -17,6 +17,14 @@ export type CountryLabelOverride = {
   phoneLat?: number;
 };
 
+const COUNTRY_DISPLAY_NAMES: Record<string, string> = {
+  "Czech Republic": "Czechia",
+};
+
+export function displayCountryName(name: string): string {
+  return COUNTRY_DISPLAY_NAMES[name] ?? name;
+}
+
 export type CountryAtlas = {
   source: string;
   countries: CountryShape[];

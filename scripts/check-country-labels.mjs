@@ -134,6 +134,7 @@ async function readAnchors(page) {
   return page.evaluate(() =>
     [...document.querySelectorAll(".country-label")].map((node) => ({
       name: node.getAttribute("data-country"),
+      text: node.textContent,
       lon: Number(node.getAttribute("data-lon")),
       lat: Number(node.getAttribute("data-lat")),
       opacity: Number(getComputedStyle(node).opacity),
@@ -415,10 +416,10 @@ async function checkCloseChrome(viewport) {
     return hits;
   });
   if (overlapsChrome.length > 0) {
-    console.error(`${viewport.name} Wachau: labels overlap chrome: ${overlapsChrome.join(", ")}`);
+    console.error(`${viewport.name} close: labels overlap chrome: ${overlapsChrome.join(", ")}`);
     failed = true;
   } else {
-    console.log(`${viewport.name} Wachau: visible labels stay clear of chrome`);
+    console.log(`${viewport.name} close: visible labels stay clear of chrome`);
   }
   await context.close();
 }
@@ -626,7 +627,14 @@ async function checkNeighborLabels() {
       console.error(`desktop: ${label.name} anchor is outside the country`);
       failed = true;
     }
+    const expectedText = label.name === "Czech Republic" ? "Czechia" : label.name;
+    if (label.text !== expectedText) {
+      console.error(`desktop: ${label.name} label read ${label.text}`);
+      failed = true;
+    }
   }
+  const czech = labels.find((label) => label.name === "Czech Republic");
+  if (czech) console.log(`desktop: Czech label reads ${czech.text}`);
   await context.close();
 
   const phone = await browser.newContext({
@@ -760,8 +768,8 @@ async function loginWorld(page) {
   await page.waitForTimeout(700);
 }
 
-async function readWorldLabels(page) {
-  return page.evaluate(() => {
+async function readWorldLabels(page, limbProbe = null) {
+  return page.evaluate((probe) => {
     const canvas = document.querySelector("canvas");
     const stage = document.querySelector(".globe-stage").getBoundingClientRect();
     const disk = {
@@ -799,16 +807,16 @@ async function readWorldLabels(page) {
         outside: Number.isFinite(disk.r) && farthest > disk.r + 1,
       };
     });
-    const slovakia = canvas.globeSurface.project(18.6887, 48.5747);
+    const limbPoint = probe ? canvas.globeSurface.project(probe.lon, probe.lat) : null;
     return {
       mode: document.querySelector("[data-view-mode]")?.getAttribute("data-view-mode"),
       span: Number(canvas.dataset.viewSpanKm || "0"),
       disk,
-      slovakia: slovakia ? { x: slovakia.x - stage.left, y: slovakia.y - stage.top } : null,
+      limbPoint: limbPoint ? { x: limbPoint.x - stage.left, y: limbPoint.y - stage.top } : null,
       labels,
       visibleCountries: labels.filter((label) => label.kind === "country" && label.opacity >= 0.4),
     };
-  });
+  }, limbProbe);
 }
 
 async function dragGlobe(page, dx) {
@@ -819,6 +827,80 @@ async function dragGlobe(page, dx) {
   await page.mouse.move(box.x + box.width * 0.55 + dx, y, { steps: 8 });
   await page.mouse.up();
   await page.waitForTimeout(80);
+}
+
+async function checkDesktopWorldLabels() {
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    deviceScaleFactor: 1,
+  });
+  const page = await context.newPage();
+  await loginWorld(page);
+  for (let step = 0; step < 16; step += 1) {
+    const view = await page.evaluate(() => {
+      const canvas = document.querySelector("canvas");
+      const stage = document.querySelector(".globe-stage").getBoundingClientRect();
+      const point = canvas.globeSurface.project(9.6126, 51.0408);
+      return {
+        point,
+        cx: Number(canvas.dataset.globeCx),
+        cy: Number(canvas.dataset.globeCy),
+        stageLeft: stage.left,
+        stageTop: stage.top,
+      };
+    });
+    if (view.point) {
+      const dx = view.point.x - view.stageLeft - view.cx;
+      const dy = view.point.y - view.stageTop - view.cy;
+      if (Math.hypot(dx, dy) < 48) break;
+      const box = await page.locator("canvas").boundingBox();
+      await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+      await page.mouse.down();
+      await page.mouse.move(
+        box.x + box.width * 0.5 - Math.max(-180, Math.min(180, dx)),
+        box.y + box.height * 0.5 - Math.max(-120, Math.min(120, dy)),
+        { steps: 8 },
+      );
+      await page.mouse.up();
+      await page.waitForTimeout(180);
+    } else {
+      await dragGlobe(page, -140);
+    }
+  }
+  await page.waitForTimeout(300);
+  // The farthest world view already hid Germany before the limb change, because
+  // the name overlapped the clustered flags. One zoom step in is where Germany
+  // used to appear, and border hiding must not delay that.
+  for (let step = 0; step < 6; step += 1) {
+    const span = await page.evaluate(() => Number(document.querySelector("canvas").dataset.viewSpanKm || "0"));
+    const germany = await page.evaluate(() => {
+      const label = document.querySelector('.country-label[data-country="Germany"]');
+      return label ? Number(getComputedStyle(label).opacity) : 0;
+    });
+    if (germany >= 0.4 || span < 4800) break;
+    const box = await page.locator("canvas").boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, -180);
+    await page.waitForTimeout(220);
+  }
+  const labels = await page.evaluate(() =>
+    [...document.querySelectorAll(".country-label")]
+      .filter((node) => Number(getComputedStyle(node).opacity) >= 0.4)
+      .map((node) => ({ name: node.getAttribute("data-country"), text: node.textContent })),
+  );
+  const span = await page.evaluate(() => Number(document.querySelector("canvas").dataset.viewSpanKm || "0"));
+  console.log(`desktop world: span ${span.toFixed(1)} km, visible country labels ${labels.map((label) => label.text).join(", ") || "none"}`);
+  if (!labels.some((label) => label.name === "Germany")) {
+    console.error("desktop world: Germany was missing while Europe faced the camera");
+    failed = true;
+  }
+  const czech = labels.find((label) => label.name === "Czech Republic");
+  if (czech && czech.text !== "Czechia") {
+    console.error(`desktop world: Czech label read ${czech.text}`);
+    failed = true;
+  }
+  await page.screenshot({ path: artifactPath("desktop_world_country_labels.png") });
+  await context.close();
 }
 
 async function checkWorldLimbLabels() {
@@ -834,8 +916,13 @@ async function checkWorldLimbLabels() {
     });
     const page = await context.newPage();
     await loginWorld(page);
+    const limbProbe = await page.evaluate(async () => {
+      const payload = await fetch("/api/trips", { cache: "no-store" }).then((response) => response.json());
+      const stop = payload.trips?.[0]?.stops?.[0];
+      return stop ? { lon: stop.lon, lat: stop.lat } : null;
+    });
     if (viewport.phone) {
-      const world = await readWorldLabels(page);
+      const world = await readWorldLabels(page, limbProbe);
       console.log(`phone world: span ${world.span.toFixed(1)} km, visible country labels ${world.visibleCountries.length}`);
       if (world.visibleCountries.length !== 0) {
         console.error(`phone world: expected no country labels, found ${world.visibleCountries.map((label) => label.name).join(", ")}`);
@@ -846,12 +933,12 @@ async function checkWorldLimbLabels() {
 
     let limb = null;
     for (let step = 0; step < 36; step += 1) {
-      const view = await readWorldLabels(page);
-      const slovakia = view.slovakia;
+      const view = await readWorldLabels(page, limbProbe);
+      const limbPoint = view.limbPoint;
       const nearLimb =
-        slovakia &&
+        limbPoint &&
         Number.isFinite(view.disk.r) &&
-        Math.hypot(slovakia.x - view.disk.x, slovakia.y - view.disk.y) > view.disk.r * 0.78;
+        Math.hypot(limbPoint.x - view.disk.x, limbPoint.y - view.disk.y) > view.disk.r * 0.78;
       if (nearLimb) {
         limb = view;
         break;
@@ -890,10 +977,19 @@ async function checkWorldLimbLabels() {
   const phonePage = await phone.newPage();
   await login(phonePage);
   await phonePage.waitForTimeout(400);
-  const trip = await readWorldLabels(phonePage);
+  const tripProbe = await phonePage.evaluate(async () => {
+    const payload = await fetch("/api/trips", { cache: "no-store" }).then((response) => response.json());
+    const stop = payload.trips?.[0]?.stops?.[0];
+    return stop ? { lon: stop.lon, lat: stop.lat } : null;
+  });
+  let trip = await readWorldLabels(phonePage, tripProbe);
+  for (let step = 0; step < 10 && trip.visibleCountries.length === 0 && trip.span < 2500; step += 1) {
+    await wheelOut(phonePage, 1);
+    trip = await readWorldLabels(phonePage, tripProbe);
+  }
   console.log(`phone trip: span ${trip.span.toFixed(1)} km, visible country labels ${trip.visibleCountries.map((label) => label.name).join(", ") || "none"}`);
   if (trip.visibleCountries.length === 0) {
-    console.error("phone trip: country labels were missing after zooming into the trip");
+    console.error("phone trip: country labels were missing at trip or mid zoom");
     failed = true;
   }
   await phonePage.screenshot({ path: artifactPath("phone_trip_country_labels.png") });
@@ -904,6 +1000,7 @@ for (const viewport of viewports) {
   await checkCloseChrome(viewport);
 }
 await checkNeighborLabels();
+await checkDesktopWorldLabels();
 await checkWorldLimbLabels();
 {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });

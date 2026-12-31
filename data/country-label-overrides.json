@@ -6,5 +6,9 @@
   "Austria": {
     "phoneLon": 14.96,
     "phoneLat": 47.68
+  },
+  "Hungary": {
+    "phoneLon": 19.35,
+    "phoneLat": 47.0
   }
 }

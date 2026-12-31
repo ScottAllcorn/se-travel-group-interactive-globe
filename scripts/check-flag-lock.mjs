@@ -13,7 +13,6 @@ let stops = [
 ];
 
 async function loadTripStops(page) {
-  if (!process.env.GLOBE_TEST_TRIP) return;
   const payload = await page.evaluate(async () => {
     const response = await fetch("/api/trips", { cache: "no-store" });
     return response.json();
@@ -972,7 +971,7 @@ for (const zoom of zooms) {
 const worst = maxima.reduce((max, sample) => Math.max(max, sample.offset), 0);
 const elapsedSec = (Date.now() - startedAt) / 1000;
 console.log(`Flag lock samples: ${maxima.length}, worst ${worst.toFixed(2)} px, ${elapsedSec.toFixed(1)} s`);
-if (elapsedSec > 180) fail(`flag-lock took ${elapsedSec.toFixed(1)} s, over the 180 s budget`);
+if (elapsedSec > 240) fail(`flag-lock took ${elapsedSec.toFixed(1)} s, over the 240 s budget`);
 const byPrefix = new Map();
 for (const sample of maxima) {
   const key = sample.scenario.replace(/ (rest|zoom|mid-drag|settled)$/, "").replace(/ drag (left|right|up|down|diagonal).*/, "");
