@@ -581,6 +581,10 @@ export class GlobeEngine {
     return this.gestures.inertiaActive;
   }
 
+  gestureBusy(): boolean {
+    return this.gestures.busy;
+  }
+
   resetView(): void {
     this.fly = null;
     this.flyQueued = false;

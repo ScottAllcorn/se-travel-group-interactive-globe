@@ -71,6 +71,7 @@ export function GlobeCanvas({
         project: (lon: number, lat: number, radius?: number) => { x: number; y: number } | null;
         distance: () => number;
         inertia: () => boolean;
+        busy: () => boolean;
         flyToTrip: () => void;
         viewMode: () => string;
         flagLockDebug: (enabled: boolean) => void;
@@ -86,6 +87,7 @@ export function GlobeCanvas({
       project: (lon, lat, radius) => engine.projectSurface(lon, lat, radius),
       distance: () => engine.cameraDistance(),
       inertia: () => engine.inertiaActive(),
+      busy: () => engine.gestureBusy(),
       flyToTrip: () => engine.flyToTrip(),
       viewMode: () => engine.viewModeName(),
       flagLockDebug: (enabled) => engine.setFlagLockDebug(enabled),
