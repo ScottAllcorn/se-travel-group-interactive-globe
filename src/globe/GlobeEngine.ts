@@ -17,6 +17,7 @@ import {
   type RiverCollection,
 } from "./geo";
 import {
+  bordersAwayFromRivers,
   clipLinesInsideBounds,
   clipLinesOutsideBounds,
   countryOutlineLines,
@@ -192,10 +193,10 @@ const OUTLINE_WIDTH = 0.9;
 const RIVER_WIDTH = 0.9;
 const OUTLINE_COLOR = 0xe4c9a4;
 const WORLD_OUTLINE_COLOR = 0xf0d7b4;
-const RIVER_COLOR = 0xc9d7e2;
+const RIVER_COLOR = 0x2f6fb3;
 const OUTLINE_OPACITY = 0.46;
 const WORLD_OUTLINE_OPACITY = 0.64;
-const RIVER_OPACITY = 0.4;
+const RIVER_OPACITY = 0.92;
 const FLY_MS = 3000;
 const FLY_ROTATE_SHARE = 0.62;
 
@@ -332,6 +333,7 @@ export class GlobeEngine {
   private activeDetailUrl: string | null = null;
   private detailBounds: [number, number, number, number] | null = null;
   private coarseClipped = false;
+  private riverBordersHidden = false;
   private flagLockDebug: THREE.Points | null = null;
   private flagLockDebugMap: THREE.CanvasTexture | null = null;
   private measurementHold = false;
@@ -1504,9 +1506,9 @@ export class GlobeEngine {
 
   private worldOutlinePositions(): number[] {
     if (!this.worldCountries) return [];
-    return outlinePositionsFromLines(
-      clipLinesOutsideBounds(countryOutlineLines(this.worldCountries), this.coverageBounds()),
-    );
+    const outlines = clipLinesOutsideBounds(countryOutlineLines(this.worldCountries), this.coverageBounds());
+    const drawn = this.riversOnMap() ? bordersAwayFromRivers(outlines, this.worldRiverSource) : outlines;
+    return outlinePositionsFromLines(drawn);
   }
 
   private worldRiverPositions(): number[] {
@@ -1518,9 +1520,29 @@ export class GlobeEngine {
 
   private midOutlinePositions(): number[] {
     if (!this.midCountries) return [];
-    return outlinePositionsFromLines(
-      clipLinesOutsideBounds(countryOutlineLines(this.midCountries), this.coverageBounds()),
-    );
+    const outlines = clipLinesOutsideBounds(countryOutlineLines(this.midCountries), this.coverageBounds());
+    const drawn = this.riversOnMap() ? bordersAwayFromRivers(outlines, this.midRiverSource) : outlines;
+    return outlinePositionsFromLines(drawn);
+  }
+
+  private riversOnMap(): boolean {
+    return this.satellite.getOpacity() < 0.15;
+  }
+
+  private syncRiverVisibility(visible: boolean): void {
+    for (const layer of [this.worldLines, this.lowDetailLines, this.detailLayer]) {
+      if (!layer) continue;
+      for (const child of layer.children) {
+        if (child.name.endsWith("-rivers")) child.visible = visible;
+      }
+    }
+    if (this.riverBordersHidden === visible) return;
+    this.riverBordersHidden = visible;
+    const worldCountries = this.worldLines?.getObjectByName("globe-world-countries") as LineSegments2 | undefined;
+    const midCountries = this.lowDetailLines?.getObjectByName("globe-countries") as LineSegments2 | undefined;
+    if (worldCountries) this.replaceLinePositions(worldCountries, this.worldOutlinePositions());
+    if (midCountries) this.replaceLinePositions(midCountries, this.midOutlinePositions());
+    this.rebuildDetailLines();
   }
 
   private syncCoarseCoverage(): void {
@@ -1560,6 +1582,8 @@ export class GlobeEngine {
         1,
       );
       riverLines.name = "globe-world-rivers";
+      (riverLines.material as LineMaterial).userData.river = true;
+      riverLines.renderOrder = 3;
       layer.add(riverLines);
     }
     this.worldLines = layer;
@@ -1615,6 +1639,8 @@ export class GlobeEngine {
       1,
     );
     riverLines.name = "globe-mid-rivers";
+    (riverLines.material as LineMaterial).userData.river = true;
+    riverLines.renderOrder = 3;
     this.lowDetailLines.add(riverLines);
   }
 
@@ -1768,12 +1794,18 @@ export class GlobeEngine {
       const baseOpacity = material.userData.baseOpacity as number | undefined;
       if (base === undefined) continue;
       // White and pale cyan stay readable on satellite photography.
+      if (material.userData.river) {
+        material.color.set(RIVER_COLOR);
+        if (baseOpacity !== undefined) material.opacity = baseOpacity;
+        continue;
+      }
       const imageryColor = base === 0xd7e7f2 ? 0xd7f3ff : 0xffffff;
       material.color.set(imagery ? imageryColor : base);
       if (baseOpacity !== undefined) {
         material.opacity = baseOpacity;
       }
     }
+    this.syncRiverVisibility(!imagery);
     this.canvas.dataset.satelliteOpacity = opacity.toFixed(2);
     this.canvas.dataset.satelliteTiles = String(this.satellite.tilesLoaded);
     this.canvas.dataset.satelliteVisible = String(this.satellite.tilesVisible);
@@ -1860,7 +1892,7 @@ export class GlobeEngine {
     replace(
       "globe-detail-borders",
       densifyPolylinePositions(
-        clipLinesInsideBounds(detailOutlineLines(tile, this.tripRoute), tile.bbox),
+        clipLinesInsideBounds(detailOutlineLines(tile, this.tripRoute, this.riversOnMap()), tile.bbox),
         OUTLINE_RADIUS,
       ),
     );
@@ -1892,7 +1924,7 @@ export class GlobeEngine {
       this.detailBounds = tile.bbox;
       // Detail geometry extends past the tile bbox. Coarse lines resume outside
       // that box, so an unclipped detail stroke draws a second border beside them.
-      const outlineLines = clipLinesInsideBounds(detailOutlineLines(tile, this.tripRoute), tile.bbox);
+      const outlineLines = clipLinesInsideBounds(detailOutlineLines(tile, this.tripRoute, this.riversOnMap()), tile.bbox);
       const borders = this.buildFatSegments(
         densifyPolylinePositions(outlineLines, OUTLINE_RADIUS),
         OUTLINE_COLOR,
@@ -1911,10 +1943,11 @@ export class GlobeEngine {
         ),
         RIVER_COLOR,
         RIVER_WIDTH,
-        RIVER_OPACITY + 0.08,
-        2,
+        RIVER_OPACITY,
+        3,
       );
       rivers.name = "globe-detail-rivers";
+      (rivers.material as LineMaterial).userData.river = true;
       layer.add(borders);
       layer.add(rivers);
       layer.visible = false;

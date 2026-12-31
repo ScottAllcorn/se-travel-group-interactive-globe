@@ -140,10 +140,10 @@ function measureRuns(png, mode = "map") {
         if (width >= 1 && width <= 4) runs.push(width);
         continue;
       }
-      // Muted beige borders and pale rivers on the black map. Gold route edges
-      // are excluded above, and gray UI chrome is excluded by the color gates.
+      // Muted beige borders and mid-deep blue rivers on the black map. Gold route
+      // edges are excluded above, and gray UI chrome is excluded by the color gates.
       const outline = r >= 55 && r <= 170 && g >= 42 && b >= 28 && r > g && g >= b - 4 && r - b >= 10 && r - b <= 58 && r - g <= 30;
-      const river = b > 68 && g > 60 && r > 46 && b >= r && b - r < 58 && Math.max(r, g, b) < 200;
+      const river = b > 70 && b > g + 20 && g > r && r < 120 && b < 230;
       if (!outline && !river) continue;
       const vertical = luminance(png, x, y - 6) < 30 && luminance(png, x, y + 6) < 30;
       const horizontal = luminance(png, x - 6, y) < 30 && luminance(png, x + 6, y) < 30;

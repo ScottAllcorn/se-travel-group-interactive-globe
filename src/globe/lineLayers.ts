@@ -10,6 +10,9 @@ export const EXTENSION_RIVER_CLEAR_DEG = 0.28;
 // Natural Earth boundaries can follow a river within about 0.15 deg of the
 // stored centerline. Left drawn, that border reads as a second pale river beside the route.
 export const BORDER_COVER_CLEAR_DEG = 0.16;
+// A border that follows a river stays within this distance of the river line.
+// The river is drawn in its place, so the duplicate border stroke is omitted.
+export const RIVER_BORDER_CLEAR_DEG = 0.08;
 export const CLIP_SAMPLE_DEG = 0.012;
 const CRUISE_END_MATCH_DEG = 0.002;
 // A trim join may close a short gap at the extension end. A longer jump is a
@@ -396,11 +399,93 @@ export function cruiseRiverOverlay(
   return overlay;
 }
 
-export function detailOutlineLines(tile: DetailTile, route?: LonLat[]): LonLat[][] {
+function lineNearRivers(
+  line: LonLat[],
+  rivers: LonLat[][],
+  bounds: [number, number, number, number][],
+): boolean {
+  for (let i = 1; i < line.length; i += 1) {
+    const [lonA, latA] = line[i - 1];
+    const [lonB, latB] = line[i];
+    const span = Math.hypot(lonB - lonA, latB - latA);
+    const steps = Math.max(1, Math.ceil(span / CLIP_SAMPLE_DEG));
+    for (let step = 0; step <= steps; step += 1) {
+      const t = step / steps;
+      const lon = lonA + (lonB - lonA) * t;
+      const lat = latA + (latB - latA) * t;
+      if (nearCover(lon, lat, rivers, bounds, RIVER_BORDER_CLEAR_DEG)) return true;
+    }
+  }
+  return false;
+}
+
+function clipBorderAwayFromRivers(
+  line: LonLat[],
+  rivers: LonLat[][],
+  bounds: [number, number, number, number][],
+): LonLat[][] {
+  if (line.length < 2) return [];
+  const pieces: LonLat[][] = [];
+  let current: LonLat[] = [];
+  let gapped = false;
+  const hidden = (lon: number, lat: number) => nearCover(lon, lat, rivers, bounds, RIVER_BORDER_CLEAR_DEG);
+  const push = (point: LonLat) => {
+    const previous = current[current.length - 1];
+    if (!previous || previous[0] !== point[0] || previous[1] !== point[1]) current.push(point);
+  };
+  const flush = () => {
+    if (current.length >= 2) pieces.push(current);
+    current = [];
+  };
+
+  if (!hidden(line[0][0], line[0][1])) current.push(line[0]);
+  else gapped = true;
+  for (let i = 1; i < line.length; i += 1) {
+    const [lonA, latA] = line[i - 1];
+    const [lonB, latB] = line[i];
+    const span = Math.hypot(lonB - lonA, latB - latA);
+    const steps = Math.max(1, Math.ceil(span / CLIP_SAMPLE_DEG));
+    for (let step = 1; step <= steps; step += 1) {
+      const t = step / steps;
+      const lon = lonA + (lonB - lonA) * t;
+      const lat = latA + (latB - latA) * t;
+      if (hidden(lon, lat)) {
+        flush();
+        gapped = true;
+        continue;
+      }
+      // Keep the original border vertices. Extra samples only mark where the
+      // stroke leaves a river, so the kept outline stays one 0.9 px stroke.
+      if (gapped) {
+        push(step === steps ? line[i] : [lon, lat]);
+        gapped = false;
+      } else if (step === steps) {
+        push(line[i]);
+      }
+    }
+  }
+  flush();
+  return pieces;
+}
+
+export function bordersAwayFromRivers(borders: LonLat[][], rivers: LonLat[][]): LonLat[][] {
+  if (rivers.length === 0) return borders;
+  const bounds = rivers.map(coverBounds);
+  return borders.flatMap((line) =>
+    lineNearRivers(line, rivers, bounds) ? clipBorderAwayFromRivers(line, rivers, bounds) : [line],
+  );
+}
+
+export function detailOutlineLines(tile: DetailTile, route?: LonLat[], hideRiverBorders = false): LonLat[][] {
   const cover = tileCoverLines(tile.rivers, tile.riverExtensions, route);
-  return [...tile.coastlines, ...tile.borders].flatMap((line) =>
+  const outlines = [...tile.coastlines, ...tile.borders].flatMap((line) =>
     clipPolylineAwayFromCover(line, cover, BORDER_COVER_CLEAR_DEG),
   );
+  if (!hideRiverBorders) return outlines;
+  const rivers = [...tile.rivers, tile.riverExtensions?.west ?? [], tile.riverExtensions?.south ?? []].filter(
+    (line) => line.length >= 2,
+  );
+  return bordersAwayFromRivers(outlines, rivers);
 }
 
 export function midRiverLines(
