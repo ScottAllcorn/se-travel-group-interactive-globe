@@ -645,6 +645,10 @@ button {
     0 0 12px rgba(8, 8, 8, 0.9);
 }
 
+.country-label.is-edge-hidden {
+  transition: none;
+}
+
 .country-label.is-neighbor {
   font-weight: 400;
 }

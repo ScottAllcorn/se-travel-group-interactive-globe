@@ -322,6 +322,7 @@ export class GlobeEngine {
   private worldLines: THREE.Group | null = null;
   private lowDetailLines: THREE.Group | null = null;
   private worldCountries: CountryCollection | null = null;
+  private readonly outlinePositionCache = new Map<string, number[]>();
   private worldRiverSource: LonLat[][] = [];
   private midCountries: CountryCollection | null = null;
   private midRiverSource: LonLat[][] = [];
@@ -586,7 +587,7 @@ export class GlobeEngine {
     this.flyQueued = false;
     this.satellite.setMode("auto");
     this.canvas.dataset.imageryMode = "auto";
-    this.gestures.stopInertia();
+    this.gestures.cancelMotion();
     this.framedDirection = null;
     this.framedDistance = 0;
     this.frameWorld();
@@ -1504,25 +1505,44 @@ export class GlobeEngine {
     geometry.setPositions(positions.length >= 6 ? positions : [0, 0, 0, 0, 0, 0.0001]);
   }
 
+  private cachedOutlinePositions(key: string, build: () => number[]): number[] {
+    const cached = this.outlinePositionCache.get(key);
+    if (cached) return cached;
+    const built = build();
+    this.outlinePositionCache.set(key, built);
+    return built;
+  }
+
   private worldOutlinePositions(): number[] {
     if (!this.worldCountries) return [];
-    const outlines = clipLinesOutsideBounds(countryOutlineLines(this.worldCountries), this.coverageBounds());
-    const drawn = this.riversOnMap() ? bordersAwayFromRivers(outlines, this.worldRiverSource) : outlines;
-    return outlinePositionsFromLines(drawn);
+    const clipped = Boolean(this.coverageBounds());
+    const rivers = this.riversOnMap();
+    return this.cachedOutlinePositions(`world:${clipped ? 1 : 0}:${rivers ? 1 : 0}`, () => {
+      const outlines = clipLinesOutsideBounds(countryOutlineLines(this.worldCountries!), this.coverageBounds());
+      const drawn = rivers ? bordersAwayFromRivers(outlines, this.worldRiverSource) : outlines;
+      return outlinePositionsFromLines(drawn);
+    });
   }
 
   private worldRiverPositions(): number[] {
-    return densifyPolylinePositions(
-      clipLinesOutsideBounds(this.worldRiverSource, this.coverageBounds()),
-      RIVER_RADIUS,
+    const clipped = Boolean(this.coverageBounds());
+    return this.cachedOutlinePositions(`world-rivers:${clipped ? 1 : 0}`, () =>
+      densifyPolylinePositions(
+        clipLinesOutsideBounds(this.worldRiverSource, this.coverageBounds()),
+        RIVER_RADIUS,
+      ),
     );
   }
 
   private midOutlinePositions(): number[] {
     if (!this.midCountries) return [];
-    const outlines = clipLinesOutsideBounds(countryOutlineLines(this.midCountries), this.coverageBounds());
-    const drawn = this.riversOnMap() ? bordersAwayFromRivers(outlines, this.midRiverSource) : outlines;
-    return outlinePositionsFromLines(drawn);
+    const clipped = Boolean(this.coverageBounds());
+    const rivers = this.riversOnMap();
+    return this.cachedOutlinePositions(`mid:${clipped ? 1 : 0}:${rivers ? 1 : 0}`, () => {
+      const outlines = clipLinesOutsideBounds(countryOutlineLines(this.midCountries!), this.coverageBounds());
+      const drawn = rivers ? bordersAwayFromRivers(outlines, this.midRiverSource) : outlines;
+      return outlinePositionsFromLines(drawn);
+    });
   }
 
   private riversOnMap(): boolean {

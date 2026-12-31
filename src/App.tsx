@@ -100,6 +100,7 @@ type CountryLabelLayout = {
   fontSize: number;
   role: "route" | "neighbor";
   facing: number;
+  instantHide: boolean;
 };
 
 type LabelSize = { w: number; h: number };
@@ -799,21 +800,19 @@ function placeFixedCountryLabels(
       // stays off there. Around 7,600 km the name fits, and a label that crosses
       // its border is hidden. A pad would hide Germany, whose name clears the
       // border by about 1.5 px at that zoom. Phone labels keep the wider border pad.
-      const desktopWorld = !phone && (viewSpanKm === 0 || viewSpanKm >= 12000);
       const desktopMid = !phone && viewSpanKm > 0 && viewSpanKm < 12000;
       const hitsBorder =
         (phone && rectHitsBorders(box, borders, 22)) ||
         (desktopMid && rectHitsBorders(box, borders, 0));
-      // On the desktop world view the route and the cluster badge sit inside
-      // the route-country names. Those names stay on their anchors and fade
-      // only for flags, stop labels, chrome, and other country names.
-      const keepWorldRouteName = desktopWorld && country.role !== "neighbor";
+      // Labels lose to the route and to markers they would overlap, including
+      // on the desktop world view. Route-country names are placed first, so a
+      // neighbor fades before a route country does.
       return (
         hitsFlag ||
-        (!keepWorldRouteName && hitsCluster) ||
+        hitsCluster ||
         hitsStop ||
         hitsOther ||
-        (!keepWorldRouteName && rectHitsRoute(box, route, 12)) ||
+        rectHitsRoute(box, route, 12) ||
         hitsChrome(box, chrome) ||
         hitsBorder
       );
@@ -821,7 +820,6 @@ function placeFixedCountryLabels(
     const collide = collidesAt(x, y);
     const margin = 8;
     const crossesEdge =
-      phone &&
       stageHeight > 0 &&
       (x - w / 2 < margin ||
         x + w / 2 > stageWidth - margin ||
@@ -843,6 +841,7 @@ function placeFixedCountryLabels(
       fontSize,
       role: country.role === "neighbor" ? "neighbor" : "route",
       facing: country.facing,
+      instantHide: crossesEdge,
     });
   }
   return placed;
@@ -1455,7 +1454,7 @@ export function App({
           {repairedCountries.map((country) => (
             <div
               key={country.id}
-              className={`country-label${country.role === "neighbor" ? " is-neighbor" : ""}`}
+              className={`country-label${country.role === "neighbor" ? " is-neighbor" : ""}${country.instantHide ? " is-edge-hidden" : ""}`}
               data-country={country.name}
               data-role={country.role}
               data-lon={country.lon}

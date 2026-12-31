@@ -159,6 +159,11 @@ export class GlobeGestures {
     this.inertiaGrab = null;
   }
 
+  cancelMotion(): void {
+    this.stopInertia();
+    this.stopZoomEase();
+  }
+
   update(now: number): void {
     this.easeWheelZoom(now);
     if (this.mode === "pinch" && this.pinchGrab && this.pinchMid) {

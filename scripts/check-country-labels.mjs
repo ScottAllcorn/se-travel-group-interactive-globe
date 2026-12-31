@@ -1049,8 +1049,8 @@ async function checkDesktopWorldLabels() {
     }
   }
   await page.waitForTimeout(300);
-  // The world view facing Europe must show the route-country name. The cluster
-  // badge sits over central Europe and must not suppress Germany.
+  // World-view names stay on their anchors. A name that overlaps the route or
+  // the cluster marker fades under it. A clear route-country name still shows.
   const labels = await page.evaluate(() =>
     [...document.querySelectorAll(".country-label")]
       .filter((node) => Number(getComputedStyle(node).opacity) >= 0.4)
@@ -1058,9 +1058,34 @@ async function checkDesktopWorldLabels() {
   );
   const span = await page.evaluate(() => Number(document.querySelector("canvas").dataset.viewSpanKm || "0"));
   console.log(`desktop world: span ${span.toFixed(1)} km, visible country labels ${labels.map((label) => label.text).join(", ") || "none"}`);
-  if (!labels.some((label) => label.name === focus.name)) {
-    console.error(`desktop world: ${focus.name} was missing while the trip region faced the camera`);
+  const focusLabel = await page.evaluate((name) => {
+    const node = [...document.querySelectorAll(".country-label")].find(
+      (label) => label.getAttribute("data-country") === name,
+    );
+    if (!node) return null;
+    const box = node.getBoundingClientRect();
+    const cluster = document.querySelector(".flag-cluster, .flag-pin-button");
+    const clusterBox = cluster?.getBoundingClientRect();
+    const overlapsCluster = Boolean(
+      clusterBox &&
+        box.left < clusterBox.right &&
+        box.right > clusterBox.left &&
+        box.top < clusterBox.bottom &&
+        box.bottom > clusterBox.top,
+    );
+    return {
+      opacity: Number(getComputedStyle(node).opacity),
+      overlapsCluster,
+    };
+  }, focus.name);
+  if (!focusLabel) {
+    console.error(`desktop world: ${focus.name} label was missing from the page`);
     failed = true;
+  } else if (focusLabel.opacity < 0.4 && !focusLabel.overlapsCluster) {
+    console.error(`desktop world: ${focus.name} faded while clear of the cluster marker`);
+    failed = true;
+  } else if (focusLabel.opacity < 0.4) {
+    console.log(`desktop world: ${focus.name} faded under the cluster marker`);
   }
   const czech = labels.find((label) => label.name === "Czech Republic");
   if (czech && czech.text !== "Czechia") {
