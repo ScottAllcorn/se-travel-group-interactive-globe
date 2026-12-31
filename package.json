@@ -22,6 +22,7 @@
     "test:line-width": "node scripts/check-line-width.mjs",
     "test:early-vacation": "node scripts/check-early-vacation.mjs",
     "test:flag-clusters": "node scripts/check-flag-clusters.mjs",
+    "test:stop-labels": "node scripts/check-stop-labels.mjs",
     "test:route-satellite": "node scripts/check-route-satellite.mjs",
     "test:view-toggle": "node scripts/check-view-toggle.mjs",
     "test:zoom-coverage": "node scripts/check-zoom-coverage.mjs",

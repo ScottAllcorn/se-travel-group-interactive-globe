@@ -1,7 +1,7 @@
 import * as THREE from "three";
 
 export const GLOBE_RADIUS = 1;
-const LINE_RADIUS = 1.0035;
+export const LINE_RADIUS = 1.0035;
 const MAX_LON_JUMP = 40;
 
 type Position = [number, number] | [number, number, number];

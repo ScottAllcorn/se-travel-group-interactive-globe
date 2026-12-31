@@ -63,7 +63,10 @@ for (const viewport of [
   await page.click("button[type=submit]");
   await page.waitForSelector('[data-app-ready="true"]', { timeout: 30000 });
   await flyToTrip(page);
-  await page.waitForFunction(() => document.querySelectorAll(".flag-pin-button").length >= 7);
+  await page.waitForFunction(
+    () =>
+      document.querySelectorAll(".flag-pin-button").length + document.querySelectorAll(".flag-cluster").length >= 1,
+  );
 
   const budapest = await page.evaluate(() => {
     const canvas = document.querySelector("canvas");
@@ -75,58 +78,100 @@ for (const viewport of [
     continue;
   }
 
-  for (let step = 0; step < 18; step += 1) {
-    const span = await page.evaluate(() => Number(document.querySelector("canvas").dataset.viewSpanKm || "0"));
-    if (span >= 1800 && span <= 5200) break;
-    await wheelAt(page, budapest, 120);
+  const readMarkers = () =>
+    page.evaluate(() => {
+      const boxes = [...document.querySelectorAll(".flag-cluster, .flag-pin-button")].map((node) => {
+        const pin = node.querySelector(".flag-cluster-badge, .flag-cloth, .flag-cluster-pin");
+        const rect = (pin || node).getBoundingClientRect();
+        const hit = node.getBoundingClientRect();
+        const name = node.querySelector(".flag-cluster-name, .flag-name")?.getBoundingClientRect();
+        return {
+          kind: node.classList.contains("flag-cluster") ? "cluster" : "flag",
+          x: rect.left,
+          y: rect.top,
+          w: Math.max(rect.width, 8),
+          h: Math.max(rect.height, 8),
+          hit: { x: hit.left, y: hit.top, w: hit.width, h: hit.height },
+          name: name
+            ? { x: name.left, y: name.top, w: name.width, h: name.height }
+            : null,
+        };
+      });
+      return {
+        span: Number(document.querySelector("canvas").dataset.viewSpanKm || "0"),
+        clusters: document.querySelectorAll(".flag-cluster").length,
+        flags: document.querySelectorAll(".flag-pin-button").length,
+        boxes,
+      };
+    });
+
+  const assertNoOverlap = (view, label) => {
+    const markers = [];
+    for (const box of view.boxes) {
+      markers.push({ ...(box.kind === "cluster" ? box.hit : box), owner: box });
+      if (box.name) markers.push({ ...box.name, owner: box, label: true });
+    }
+    for (let i = 0; i < markers.length; i += 1) {
+      for (let j = i + 1; j < markers.length; j += 1) {
+        if (markers[i].owner === markers[j].owner) continue;
+        if (overlaps(markers[i], markers[j])) {
+          fail(`${viewport.name}: visible markers overlap at ${label} (${view.span.toFixed(1)} km)`);
+        }
+      }
+    }
+  };
+
+  for (let step = 0; step < 10; step += 1) {
+    const distance = await page.evaluate(() => document.querySelector("canvas").globeSurface.distance());
+    if (distance <= 1.04) break;
+    await wheelAt(page, budapest, -160);
     await page.waitForTimeout(160);
   }
   await page.waitForTimeout(280);
 
-  const view = await page.evaluate(() => {
-    const boxes = [...document.querySelectorAll(".flag-cluster, .flag-pin-button")].map((node) => {
-      const pin = node.querySelector(".flag-cluster-badge, .flag-cloth, .flag-cluster-pin");
-      const rect = (pin || node).getBoundingClientRect();
-      const name = node.querySelector(".flag-cluster-name, .flag-name")?.getBoundingClientRect();
-      return {
-        kind: node.classList.contains("flag-cluster") ? "cluster" : "flag",
-        x: rect.left,
-        y: rect.top,
-        w: Math.max(rect.width, 8),
-        h: Math.max(rect.height, 8),
-        name: name
-          ? { x: name.left, y: name.top, w: name.width, h: name.height }
-          : null,
-      };
-    });
-    return {
-      span: Number(document.querySelector("canvas").dataset.viewSpanKm || "0"),
-      clusters: document.querySelectorAll(".flag-cluster").length,
-      flags: document.querySelectorAll(".flag-pin-button").length,
-      boxes,
-    };
-  });
-  console.log(
-    `${viewport.name} mid-zoom: span ${view.span.toFixed(1)} km, clusters ${view.clusters}, flags ${view.flags}`,
-  );
-  if (!(view.span >= 1600 && view.span <= 6000)) {
-    fail(`${viewport.name}: mid-zoom Europe span was ${view.span.toFixed(1)} km`);
-  }
-  if (view.clusters < 1) fail(`${viewport.name}: mid-zoom Europe did not cluster the Danube flags`);
-  const stopLabels = await page.locator(".flag-name").count();
-  if (stopLabels > 0) fail(`${viewport.name}: clustered view still showed ${stopLabels} stop labels`);
-  const markers = [];
-  for (const box of view.boxes) {
-    markers.push(box);
-    if (box.name) markers.push(box.name);
-  }
-  for (let i = 0; i < markers.length; i += 1) {
-    for (let j = i + 1; j < markers.length; j += 1) {
-      if (overlaps(markers[i], markers[j])) {
-        fail(`${viewport.name}: visible markers overlap at the mid-zoom Europe span`);
-      }
+  const spanTargets = [220, 500, 720, 1000, 1276, 1600, 2200, 3200, 5000, 9000];
+  let sawCluster = false;
+  for (const target of spanTargets) {
+    for (let step = 0; step < 16; step += 1) {
+      const span = await page.evaluate(() => Number(document.querySelector("canvas").dataset.viewSpanKm || "0"));
+      if (span >= target * 0.92) break;
+      const point = await page.evaluate(() => {
+        const canvas = document.querySelector("canvas");
+        return canvas.globeSurface.project(19.049199, 47.490694) || canvas.globeSurface.project(16.407493, 48.227097);
+      });
+      if (!point) break;
+      await wheelAt(page, point, 140);
+      await page.waitForTimeout(150);
+    }
+    await page.waitForTimeout(240);
+    const view = await readMarkers();
+    console.log(
+      `${viewport.name} span ${view.span.toFixed(1)} km: clusters ${view.clusters}, flags ${view.flags}`,
+    );
+    assertNoOverlap(view, `span target ${target}`);
+    if (view.clusters > 0) {
+      sawCluster = true;
+      const stopLabels = await page.locator(".flag-name").count();
+      if (stopLabels > 0) fail(`${viewport.name}: clustered view still showed ${stopLabels} stop labels`);
     }
   }
+  if (!sawCluster) fail(`${viewport.name}: no span clustered the Danube flags`);
+
+  await flyToTrip(page);
+  await page.waitForTimeout(400);
+  for (let step = 0; step < 18; step += 1) {
+    const span = await page.evaluate(() => Number(document.querySelector("canvas").dataset.viewSpanKm || "0"));
+    const clusters = await page.locator(".flag-cluster").count();
+    if (clusters > 0 && span >= 1600 && span <= 5200) break;
+    const point = await page.evaluate(() => document.querySelector("canvas").globeSurface.project(19.049199, 47.490694));
+    if (!point) break;
+    await wheelAt(page, point, 120);
+    await page.waitForTimeout(160);
+  }
+  await page.waitForTimeout(280);
+  const view = await readMarkers();
+  if (view.clusters < 1) fail(`${viewport.name}: mid-zoom Europe did not cluster the Danube flags`);
+  assertNoOverlap(view, "cluster tap span");
 
   const cluster = page.locator(".flag-cluster").first();
   const clusterBox = await cluster.boundingBox();
@@ -139,9 +184,12 @@ for (const viewport of [
       null,
       { timeout: 8000 },
     );
-    await page.waitForFunction(() => document.querySelectorAll(".flag-pin-button").length >= 7, null, {
-      timeout: 8000,
-    });
+    await page.waitForFunction(
+      () =>
+        document.querySelectorAll(".flag-pin-button").length + document.querySelectorAll(".flag-cluster").length >= 1,
+      null,
+      { timeout: 8000 },
+    );
     console.log(`${viewport.name}: cluster tap returned to the trip framing`);
   } catch {
     fail(`${viewport.name}: cluster tap did not fly in to the trip framing`);

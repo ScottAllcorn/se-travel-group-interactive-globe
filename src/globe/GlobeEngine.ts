@@ -9,6 +9,7 @@ import {
   buildGraticuleGeometry,
   densifyPolylinePositions,
   GLOBE_RADIUS,
+  LINE_RADIUS,
   lonLatToVector3,
   outlinePositionsFromLines,
   type CountryCollection,
@@ -16,6 +17,7 @@ import {
   type RiverCollection,
 } from "./geo";
 import {
+  clipLinesInsideBounds,
   clipLinesOutsideBounds,
   countryOutlineLines,
   cruiseRiverOverlay,
@@ -155,12 +157,14 @@ const DETAIL_DISTANCE = 2.05;
 const MID_DISTANCE = 2.55;
 const LOD_HYSTERESIS = 0.16;
 const LOD_FADE_MS = 200;
-const OUTLINE_RADIUS = 1.0032;
+// Same radius as the coarse and mid outlines so a clipped border meets the
+// detail stroke instead of drawing a second line beside it.
+const OUTLINE_RADIUS = LINE_RADIUS;
 // Match the cruise route radius so the close-zoom river stays on the same
 // channel instead of projecting beside it.
 const RIVER_RADIUS = 1.0025;
 const OUTLINE_WIDTH = 0.9;
-const RIVER_WIDTH = 0.85;
+const RIVER_WIDTH = 0.9;
 const OUTLINE_COLOR = 0xe4c9a4;
 const WORLD_OUTLINE_COLOR = 0xf0d7b4;
 const RIVER_COLOR = 0xc9d7e2;
@@ -441,7 +445,7 @@ export class GlobeEngine {
     return hit ? vectorToLonLat(hit) : null;
   }
 
-  projectSurface(lon: number, lat: number, radius = ROUTE_RADIUS): { x: number; y: number } | null {
+  projectSurface(lon: number, lat: number, radius = GLOBE_RADIUS): { x: number; y: number } | null {
     this.camera.updateMatrixWorld();
     return projectWorld(this.camera, this.canvas, lonLatToVector3(lon, lat, radius));
   }
@@ -1483,8 +1487,9 @@ export class GlobeEngine {
     }
     if (this.midWanted) void this.ensureMidLayer();
     if (this.detailWanted) void this.ensureDetailLayer();
-    // The coarse global wireframe stays on at every zoom. Inside the detail tile
-    // those coarse and mid lines are clipped away so only one border set shows.
+    // Inside the detail tile the coarse and mid lines clip away so only one
+    // border set shows. The coarse wireframe itself fades out once the mid
+    // outlines are fully drawn, and returns as the view zooms back out.
     if (this.worldLines) this.worldLines.visible = true;
     this.syncCoarseCoverage();
     this.stepLodFade();
@@ -1511,12 +1516,20 @@ export class GlobeEngine {
   }
 
   private applyLodFade(): void {
+    // The coarse wireframe stays in the scene, and fades out while the mid
+    // outlines are fully drawn so the two border sets do not stack.
+    const coarseFade = this.lowDetailLines ? 1 - this.midFade : 1;
+    this.fadeLayer(this.worldLines, coarseFade);
     this.fadeLayer(this.lowDetailLines, this.midFade);
     this.fadeLayer(this.detailLayer, this.detailFade);
   }
 
   private fadeLayer(layer: THREE.Group | null, fade: number): void {
     if (!layer) return;
+    // Alpha-to-coverage rewrites edge alpha from the line shape and ignores
+    // material opacity, so a fully faded outline still draws. Drop the layer
+    // once the fade reaches zero.
+    layer.visible = fade > 0.01;
     layer.traverse((object) => {
       const lines = object as LineSegments2;
       const material = lines.material as LineMaterial | undefined;
@@ -1603,7 +1616,9 @@ export class GlobeEngine {
       const layer = new THREE.Group();
       layer.name = "globe-detail";
       this.detailBounds = tile.bbox;
-      const outlineLines = detailOutlineLines(tile);
+      // Detail geometry extends past the tile bbox. Coarse lines resume outside
+      // that box, so an unclipped detail stroke draws a second border beside them.
+      const outlineLines = clipLinesInsideBounds(detailOutlineLines(tile), tile.bbox);
       const borders = this.buildFatSegments(
         densifyPolylinePositions(outlineLines, OUTLINE_RADIUS),
         OUTLINE_COLOR,
@@ -1613,7 +1628,10 @@ export class GlobeEngine {
       );
       borders.name = "globe-detail-borders";
       const rivers = this.buildFatSegments(
-        densifyPolylinePositions(cruiseRiverOverlay(tile.rivers, tile.riverExtensions), RIVER_RADIUS),
+        densifyPolylinePositions(
+          clipLinesInsideBounds(cruiseRiverOverlay(tile.rivers, tile.riverExtensions), tile.bbox),
+          RIVER_RADIUS,
+        ),
         RIVER_COLOR,
         RIVER_WIDTH,
         RIVER_OPACITY + 0.08,

@@ -1,6 +1,9 @@
 import type { ProjectedMarker } from "./GlobeEngine";
 
 export const FLAG_CLUSTER_PX = 40;
+// Cluster badges are 16px and the hit box is 44px. Merge until centers are
+// farther apart than that box, otherwise two clusters can sit on each other.
+const CLUSTER_MERGE_PX = 48;
 const CLUSTER_CELL = 40;
 const MAX_CLUSTER_CELLS = 8192;
 const CLUSTER_MARGIN = 48;
@@ -112,25 +115,99 @@ export function clusterFlags(
     else groups.set(root, [visible[i]]);
   }
 
-  const clusters: FlagCluster[] = [];
-  const singles: ProjectedMarker[] = [];
+  let clusters: FlagCluster[] = [];
+  let singles: ProjectedMarker[] = [];
   for (const group of groups.values()) {
     if (group.length === 1) {
       singles.push(group[0]);
       continue;
     }
-    const x = group.reduce((sum, marker) => sum + marker.x, 0) / group.length;
-    const y = group.reduce((sum, marker) => sum + marker.y, 0) / group.length;
-    const memberIds = group.map((marker) => marker.id).sort();
-    clusters.push({
-      id: `cluster-${memberIds.join("-")}`,
-      x,
-      y,
-      count: group.length,
-      memberIds,
-    });
+    clusters.push(clusterFromMarkers(group));
+  }
+
+  const markersById = new Map(visible.map((marker) => [marker.id, marker]));
+  // Centroids can land within the threshold even when no original pair did.
+  // Keep merging displayed markers until every remaining pair is clear.
+  for (let pass = 0; pass < 8; pass += 1) {
+    const merged = mergeNearbyMarkers(clusters, singles, markersById);
+    clusters = merged.clusters;
+    singles = merged.singles;
+    if (!merged.changed) break;
   }
   return { clusters, singles, cells: buckets.size, overflow };
+}
+
+function clusterFromMarkers(group: ProjectedMarker[]): FlagCluster {
+  const x = group.reduce((sum, marker) => sum + marker.x, 0) / group.length;
+  const y = group.reduce((sum, marker) => sum + marker.y, 0) / group.length;
+  const memberIds = group.map((marker) => marker.id).sort();
+  return {
+    id: `cluster-${memberIds.join("-")}`,
+    x,
+    y,
+    count: group.length,
+    memberIds,
+  };
+}
+
+function mergeNearbyMarkers(
+  clusters: FlagCluster[],
+  singles: ProjectedMarker[],
+  markersById: Map<string, ProjectedMarker>,
+): { clusters: FlagCluster[]; singles: ProjectedMarker[]; changed: boolean } {
+  type Item = { x: number; y: number; members: ProjectedMarker[] };
+  const items: Item[] = [
+    ...clusters.map((cluster) => ({
+      x: cluster.x,
+      y: cluster.y,
+      members: cluster.memberIds
+        .map((id) => markersById.get(id))
+        .filter((marker): marker is ProjectedMarker => Boolean(marker)),
+    })),
+    ...singles.map((marker) => ({ x: marker.x, y: marker.y, members: [marker] })),
+  ];
+
+  const parent = items.map((_, index) => index);
+  const find = (index: number): number => {
+    let current = index;
+    while (parent[current] !== current) {
+      parent[current] = parent[parent[current]];
+      current = parent[current];
+    }
+    return current;
+  };
+  let changed = false;
+  for (let i = 0; i < items.length; i += 1) {
+    for (let j = i + 1; j < items.length; j += 1) {
+      if (Math.hypot(items[i].x - items[j].x, items[i].y - items[j].y) > CLUSTER_MERGE_PX) continue;
+      const rootI = find(i);
+      const rootJ = find(j);
+      if (rootI !== rootJ) {
+        parent[rootJ] = rootI;
+        changed = true;
+      }
+    }
+  }
+  if (!changed) return { clusters, singles, changed: false };
+
+  const grouped = new Map<number, ProjectedMarker[]>();
+  for (let i = 0; i < items.length; i += 1) {
+    const root = find(i);
+    const members = grouped.get(root) ?? [];
+    members.push(...items[i].members);
+    grouped.set(root, members);
+  }
+  const nextClusters: FlagCluster[] = [];
+  const nextSingles: ProjectedMarker[] = [];
+  for (const members of grouped.values()) {
+    const unique = [...new Map(members.map((marker) => [marker.id, marker])).values()];
+    if (unique.length <= 1) {
+      if (unique[0]) nextSingles.push(unique[0]);
+      continue;
+    }
+    nextClusters.push(clusterFromMarkers(unique));
+  }
+  return { clusters: nextClusters, singles: nextSingles, changed: true };
 }
 
 export function clusterTripLabel(title: string | null, count: number): string {

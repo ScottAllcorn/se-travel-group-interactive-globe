@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import {
+  clipLinesInsideBounds,
   clipLinesOutsideBounds,
   countryOutlineLines,
   cruiseRiverOverlay,
@@ -48,7 +49,20 @@ const countries110 = readJson<CountryCollection>("../data/countries-110m.geojson
 
 const cruise = detail.rivers.reduce((best, line) => (line.length > best.length ? line : best), detail.rivers[0]);
 const overlay = cruiseRiverOverlay(detail.rivers, detail.riverExtensions);
-const outlines = detailOutlineLines(detail);
+const outlines = clipLinesInsideBounds(detailOutlineLines(detail), detail.bbox);
+for (const line of outlines) {
+  for (const point of line) {
+    if (
+      point[0] < detail.bbox[0] - 1e-6 ||
+      point[0] > detail.bbox[2] + 1e-6 ||
+      point[1] < detail.bbox[1] - 1e-6 ||
+      point[1] > detail.bbox[3] + 1e-6
+    ) {
+      fail(`clipped detail outline still has a point outside the tile at ${point}`);
+      break;
+    }
+  }
+}
 
 assertLimit("10m/OSM cruise route", [cruise], DETAIL_SEGMENT_LIMIT_KM);
 assertLimit("10m/OSM river extensions", [detail.riverExtensions?.west ?? [], detail.riverExtensions?.south ?? []], DETAIL_SEGMENT_LIMIT_KM);

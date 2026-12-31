@@ -198,6 +198,89 @@ export function clipLinesOutsideBounds(
   return lines.flatMap((line) => clipPolylineOutsideBounds(line, bbox));
 }
 
+function boundaryPoint(inside: LonLat, outside: LonLat, bbox: [number, number, number, number]): LonLat {
+  let low = 0;
+  let high = 1;
+  for (let step = 0; step < 18; step += 1) {
+    const mid = (low + high) / 2;
+    const lon = inside[0] + (outside[0] - inside[0]) * mid;
+    const lat = inside[1] + (outside[1] - inside[1]) * mid;
+    if (insideBounds(lon, lat, bbox)) low = mid;
+    else high = mid;
+  }
+  return [
+    inside[0] + (outside[0] - inside[0]) * low,
+    inside[1] + (outside[1] - inside[1]) * low,
+  ];
+}
+
+/** Keep only the stretches that fall inside the detail tile. */
+export function clipPolylineInsideBounds(
+  line: LonLat[],
+  bbox: [number, number, number, number],
+): LonLat[][] {
+  if (line.length < 2) return [];
+  const pieces: LonLat[][] = [];
+  let current: LonLat[] = [];
+  const flush = () => {
+    if (current.length >= 2) pieces.push(current);
+    current = [];
+  };
+  const pushInside = (point: LonLat) => {
+    const previous = current[current.length - 1];
+    if (!previous || previous[0] !== point[0] || previous[1] !== point[1]) current.push(point);
+  };
+
+  if (insideBounds(line[0][0], line[0][1], bbox)) current.push(line[0]);
+  for (let i = 1; i < line.length; i += 1) {
+    const start = line[i - 1];
+    const end = line[i];
+    const startIn = insideBounds(start[0], start[1], bbox);
+    const endIn = insideBounds(end[0], end[1], bbox);
+    if (startIn && endIn) {
+      pushInside(end);
+      continue;
+    }
+    if (startIn && !endIn) {
+      pushInside(boundaryPoint(start, end, bbox));
+      flush();
+      continue;
+    }
+    if (!startIn && endIn) {
+      pushInside(boundaryPoint(end, start, bbox));
+      pushInside(end);
+      continue;
+    }
+    // Both ends are outside. A long segment can still cross the tile.
+    const span = Math.hypot(end[0] - start[0], end[1] - start[1]);
+    const steps = Math.max(1, Math.ceil(span / CLIP_SAMPLE_DEG));
+    let previous: LonLat = start;
+    let previousIn = false;
+    for (let step = 1; step <= steps; step += 1) {
+      const t = step / steps;
+      const point: LonLat = [start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t];
+      const pointIn = insideBounds(point[0], point[1], bbox);
+      if (!previousIn && pointIn) pushInside(boundaryPoint(point, previous, bbox));
+      if (pointIn) pushInside(step === steps ? end : point);
+      if (previousIn && !pointIn) {
+        pushInside(boundaryPoint(previous, point, bbox));
+        flush();
+      }
+      previous = point;
+      previousIn = pointIn;
+    }
+  }
+  flush();
+  return pieces;
+}
+
+export function clipLinesInsideBounds(
+  lines: LonLat[][],
+  bbox: [number, number, number, number],
+): LonLat[][] {
+  return lines.flatMap((line) => clipPolylineInsideBounds(line, bbox));
+}
+
 export function countryOutlineLines(collection: CountryCollection): LonLat[][] {
   const lines: LonLat[][] = [];
   for (const feature of collection.features) {

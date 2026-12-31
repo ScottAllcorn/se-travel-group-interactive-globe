@@ -268,15 +268,35 @@ export function countriesAlongTrip(
     const polygon = largestPolygon(country);
     const pole = polygon ? poleOfInaccessibility(polygon) : null;
     if (!pole || !contains(country, pole[0], pole[1])) continue;
+    const anchor = nudgeLabelAnchor(atlas, country.name, pole[0], pole[1]);
     labels.push({
       id: country.name.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
       name: country.name,
-      lon: pole[0],
-      lat: pole[1],
-      candidates: [{ lon: pole[0], lat: pole[1] }],
+      lon: anchor.lon,
+      lat: anchor.lat,
+      candidates: [{ lon: anchor.lon, lat: anchor.lat }],
     });
   }
   return labels;
+}
+
+function nudgeLabelAnchor(
+  atlas: CountryAtlas,
+  name: string,
+  lon: number,
+  lat: number,
+): { lon: number; lat: number } {
+  // Slovakia's pole sits just under the northern border, so the label box
+  // meets that border at mid zoom. Step south while the point stays inland.
+  if (name !== "Slovakia") return { lon, lat };
+  let best = { lon, lat };
+  for (let step = 1; step <= 8; step += 1) {
+    const nextLat = lat - step * 0.02;
+    if (!countryContains(atlas, name, lon, nextLat)) break;
+    if (borderDistanceKm(atlas, name, lon, nextLat) < 40) break;
+    best = { lon, lat: nextLat };
+  }
+  return best;
 }
 
 export async function loadCountryAtlas(): Promise<CountryAtlas> {

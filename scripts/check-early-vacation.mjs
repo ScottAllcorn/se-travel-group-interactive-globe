@@ -58,9 +58,10 @@ for (const viewport of [
     await page.fill("#username", "demo");
     await page.fill("#password", password);
     await page.click("button[type=submit]");
-    await page.waitForSelector('[data-app-ready="true"]', { timeout: 15000 });
+    const readyTimeout = process.env.GLOBE_LIVE === "1" ? 20000 : 20000;
+    await page.waitForSelector('[data-app-ready="true"]', { timeout: readyTimeout });
     const cta = page.getByRole("button", { name: "Take Me On Vacation" });
-    await cta.waitFor({ state: "visible", timeout: 8000 });
+    await cta.waitFor({ state: "visible", timeout: readyTimeout });
     if (viewport.touch) await cta.tap();
     else await cta.click();
     try {

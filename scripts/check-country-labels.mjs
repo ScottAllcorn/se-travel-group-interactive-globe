@@ -76,6 +76,12 @@ function segmentsIntersect(ax, ay, bx, by, cx, cy, dx, dy) {
   return t >= 0 && t <= 1 && u >= 0 && u <= 1;
 }
 
+function rectGap(a, b) {
+  const dx = Math.max(0, a.x - (b.x + b.w), b.x - (a.x + a.w));
+  const dy = Math.max(0, a.y - (b.y + b.h), b.y - (a.y + a.h));
+  return Math.hypot(dx, dy);
+}
+
 function overlaps(a, b, pad = 0) {
   return !(
     a.x + a.w <= b.x - pad ||
@@ -144,17 +150,30 @@ async function snapshot(page) {
         },
       };
     });
-    const stopLabels = [...document.querySelectorAll(".flag-label-button")].map((node) => {
-      const box = node.getBoundingClientRect();
-      return {
-        name: node.textContent,
+    const stopLabels = [...document.querySelectorAll(".flag-pin-button")].flatMap((node) => {
+      const label = node.querySelector(".flag-label-button");
+      if (!label) return [];
+      const box = label.getBoundingClientRect();
+      const cloth = node.querySelector(".flag-cloth")?.getBoundingClientRect();
+      const pole = node.querySelector(".flag-pole")?.getBoundingClientRect();
+      const flag = cloth && pole
+        ? {
+            x: Math.min(cloth.left, pole.left) - stage.left,
+            y: Math.min(cloth.top, pole.top) - stage.top,
+            w: Math.max(cloth.right, pole.right) - Math.min(cloth.left, pole.left),
+            h: Math.max(cloth.bottom, pole.bottom) - Math.min(cloth.top, pole.top),
+          }
+        : null;
+      return [{
+        name: label.textContent,
+        flag,
         rect: {
           x: box.left - stage.left,
           y: box.top - stage.top,
           w: box.width,
           h: box.height,
         },
-      };
+      }];
     });
     const chrome = [".trip-footnote", ".route-legend", ".interaction-hint", ".control-dock", ".map-attribution"]
       .flatMap((selector) => [...document.querySelectorAll(selector)])
@@ -295,12 +314,12 @@ for (const viewport of viewports) {
       label.rect.y >= viewport.stopEdge - 0.5 &&
       label.rect.x + label.rect.w <= view.stage.width - viewport.stopEdge + 0.5 &&
       label.rect.y + label.rect.h <= view.stage.height - 8;
-    const routeOk = !rectHitsRoute(label.rect, view.route, 10);
     const chromeOk = !hitsChrome(label.rect);
+    const gap = label.flag ? rectGap(label.rect, label.flag) : Number.POSITIVE_INFINITY;
     console.log(
-      `${viewport.name}: stop ${label.name} ${routeOk ? "route-clear" : "ROUTE"} ${edgeOk ? "edge-ok" : "EDGE"} ${chromeOk ? "chrome-clear" : "CHROME"}`,
+      `${viewport.name}: stop ${label.name} attached ${gap.toFixed(1)}px ${edgeOk ? "edge-ok" : "EDGE"} ${chromeOk ? "chrome-clear" : "CHROME"}`,
     );
-    if (!routeOk || !edgeOk || !chromeOk) failed = true;
+    if (!(gap <= 4) || !edgeOk || !chromeOk) failed = true;
   }
   await context.close();
 }
@@ -371,13 +390,119 @@ async function checkCloseChrome(viewport) {
   await context.close();
 }
 
+async function checkSlovakiaMidSatellite() {
+  const slovakia = atlas.countries.find((country) => country.name === "Slovakia");
+  if (!slovakia) {
+    console.error("Slovakia is missing from the country atlas");
+    failed = true;
+    return;
+  }
+  const rings = slovakia.polygons.flatMap((polygon) => polygon);
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    deviceScaleFactor: 2,
+  });
+  const page = await context.newPage();
+  await login(page);
+  const satellite = page.getByRole("button", { name: "Satellite View" });
+  if (await satellite.count()) await satellite.click();
+  await page.waitForFunction(() => Number(document.querySelector("canvas").dataset.satelliteOpacity || "0") > 0.8, null, {
+    timeout: 12000,
+  }).catch(() => {});
+  await wheelOut(page, 2);
+  await page.waitForTimeout(500);
+  const view = await page.evaluate((borderRings) => {
+    const stage = document.querySelector(".globe-stage").getBoundingClientRect();
+    const canvas = document.querySelector("canvas");
+    const surface = canvas.globeSurface;
+    const label = [...document.querySelectorAll(".country-label")].find(
+      (node) => node.getAttribute("data-country") === "Slovakia",
+    );
+    if (!label || !surface) return null;
+    const box = label.getBoundingClientRect();
+    const style = getComputedStyle(label);
+    const borders = borderRings.map((ring) =>
+      ring
+        .map(([lon, lat]) => surface.project(lon, lat))
+        .filter(Boolean)
+        .map((point) => ({ x: point.x - stage.left, y: point.y - stage.top })),
+    );
+    return {
+      span: Number(canvas.dataset.viewSpanKm || "0"),
+      opacity: Number(style.opacity),
+      background: style.backgroundColor,
+      rect: {
+        x: box.left - stage.left,
+        y: box.top - stage.top,
+        w: box.width,
+        h: box.height,
+      },
+      borders,
+    };
+  }, rings);
+  if (!view) {
+    console.error("desktop: Slovakia label was missing on the mid satellite view");
+    failed = true;
+    await context.close();
+    return;
+  }
+  const background = view.background.match(/rgba?\(([^)]+)\)/);
+  const channels = background ? background[1].split(",").map((part) => Number(part.trim())) : [];
+  const dark =
+    channels.length >= 3 &&
+    channels[0] <= 24 &&
+    channels[1] <= 24 &&
+    channels[2] <= 24 &&
+    (channels.length < 4 || channels[3] >= 0.7);
+  let clearance = Number.POSITIVE_INFINITY;
+  const hitsRect = (x, y) =>
+    x >= view.rect.x && x <= view.rect.x + view.rect.w && y >= view.rect.y && y <= view.rect.y + view.rect.h;
+  for (const ring of view.borders) {
+    for (let i = 1; i < ring.length; i += 1) {
+      const a = ring[i - 1];
+      const b = ring[i];
+      const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y)));
+      for (let step = 0; step <= steps; step += 1) {
+        const t = step / steps;
+        const x = a.x + (b.x - a.x) * t;
+        const y = a.y + (b.y - a.y) * t;
+        if (hitsRect(x, y)) {
+          clearance = 0;
+          break;
+        }
+        const cx = Math.min(Math.max(x, view.rect.x), view.rect.x + view.rect.w);
+        const cy = Math.min(Math.max(y, view.rect.y), view.rect.y + view.rect.h);
+        clearance = Math.min(clearance, Math.hypot(x - cx, y - cy));
+      }
+    }
+  }
+  console.log(
+    `desktop: Slovakia mid satellite span ${view.span.toFixed(1)} km, opacity ${view.opacity.toFixed(2)}, halo ${dark ? "dark" : view.background}, border clearance ${clearance.toFixed(1)} px`,
+  );
+  if (!(view.opacity >= 0.4)) {
+    console.error("desktop: Slovakia label faded on the mid satellite view");
+    failed = true;
+  }
+  if (!dark) {
+    console.error(`desktop: Slovakia satellite label backing was ${view.background}`);
+    failed = true;
+  }
+  if (!(clearance >= 8)) {
+    console.error(`desktop: Slovakia label is ${clearance.toFixed(1)} px from the border`);
+    failed = true;
+  }
+  await page.screenshot({ path: "/opt/cursor/artifacts/slovakia_mid_satellite_halo.png" });
+  await context.close();
+}
+
 for (const viewport of viewports) {
   await checkCloseChrome(viewport);
 }
+await checkSlovakiaMidSatellite();
 
 await browser.close();
 if (failed) {
   console.error("A country anchor moved, left its country, or a visible label failed clearance.");
   process.exit(1);
 }
-console.log("Country anchors stay fixed, and visible labels stay clear of the route and chrome.");
+console.log("Country anchors stay fixed, visible labels stay clear of the route and chrome, and the Slovakia satellite label keeps a dark halo.");

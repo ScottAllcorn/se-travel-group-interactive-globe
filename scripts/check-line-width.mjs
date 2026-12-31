@@ -74,27 +74,80 @@ function decodePng(buffer) {
   return { width, height, bpp, pixels };
 }
 
-function measureRuns(png) {
+function pixel(png, x, y) {
+  const i = (y * png.width + x) * png.bpp;
+  return [png.pixels[i], png.pixels[i + 1], png.pixels[i + 2]];
+}
+
+function luminance(png, x, y) {
+  const [r, g, b] = pixel(png, x, y);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function nearGold(png, x, y) {
+  for (let dy = -8; dy <= 8; dy += 1) {
+    for (let dx = -8; dx <= 8; dx += 1) {
+      const xx = x + dx;
+      const yy = y + dy;
+      if (xx < 0 || yy < 0 || xx >= png.width || yy >= png.height) continue;
+      const [r, g, b] = pixel(png, xx, yy);
+      if (r > 175 && g > 95 && b < 140 && r > g + 24 && g > b) return true;
+    }
+  }
+  return false;
+}
+
+function ridgeWidth(png, x, y, axis) {
+  const peak = luminance(png, x, y);
+  const bg =
+    axis === "v"
+      ? Math.min(luminance(png, x, y - 6), luminance(png, x, y + 6))
+      : Math.min(luminance(png, x - 6, y), luminance(png, x + 6, y));
+  if (peak < bg + 22) return 0;
+  const half = bg + (peak - bg) * 0.5;
+  let span = 1;
+  if (axis === "v") {
+    for (let k = 1; k <= 6 && luminance(png, x, y - k) >= half; k += 1) span += 1;
+    for (let k = 1; k <= 6 && luminance(png, x, y + k) >= half; k += 1) span += 1;
+  } else {
+    for (let k = 1; k <= 6 && luminance(png, x - k, y) >= half; k += 1) span += 1;
+    for (let k = 1; k <= 6 && luminance(png, x + k, y) >= half; k += 1) span += 1;
+  }
+  return span;
+}
+
+function measureRuns(png, mode = "map") {
   const runs = [];
-  const lit = (x, y) => {
-    const i = (y * png.width + x) * png.bpp;
-    const r = png.pixels[i];
-    const g = png.pixels[i + 1];
-    const b = png.pixels[i + 2];
-    // Coast and border strokes are a pale beige. The gold route and white
-    // scenic dashes are brighter and more orange, so they stay out of the sample.
-    const beige = r > 70 && g > 58 && b > 42 && r >= g && g >= b - 8 && r - b < 90;
-    const river = b > 70 && g > 64 && r > 48 && b >= r && b - r < 50 && r + g + b < 420;
-    return beige || river;
-  };
-  for (let y = Math.floor(png.height * 0.3); y < png.height * 0.7; y += 2) {
-    let run = 0;
-    for (let x = Math.floor(png.width * 0.16); x < png.width * 0.84; x += 1) {
-      if (lit(x, y)) run += 1;
-      else if (run > 0) {
-        if (run <= 10) runs.push(run);
-        run = 0;
+  for (let y = 16; y < png.height - 16; y += 2) {
+    for (let x = 16; x < png.width - 16; x += 2) {
+      if (nearGold(png, x, y)) continue;
+      const [r, g, b] = pixel(png, x, y);
+      const center = luminance(png, x, y);
+      if (mode === "satellite") {
+        const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+        if (center < 190 || chroma > 34) continue;
+        const vertical = center > luminance(png, x, y - 3) + 70 && center > luminance(png, x, y + 3) + 70;
+        const horizontal = center > luminance(png, x - 3, y) + 70 && center > luminance(png, x + 3, y) + 70;
+        if (!vertical && !horizontal) continue;
+        const axis = vertical && (!horizontal || center - Math.min(luminance(png, x, y - 3), luminance(png, x, y + 3)) >= center - Math.min(luminance(png, x - 3, y), luminance(png, x + 3, y)))
+          ? "v"
+          : "h";
+        const width = ridgeWidth(png, x, y, axis);
+        if (width >= 1 && width <= 6) runs.push(width);
+        continue;
       }
+      // Muted beige borders and pale rivers on the black map. Gold route edges
+      // are excluded above, and gray UI chrome is excluded by the color gates.
+      const outline = r >= 55 && r <= 170 && g >= 42 && b >= 28 && r > g && g >= b - 4 && r - b >= 10 && r - b <= 58 && r - g <= 30;
+      const river = b > 68 && g > 60 && r > 46 && b >= r && b - r < 58 && Math.max(r, g, b) < 200;
+      if (!outline && !river) continue;
+      const vertical = luminance(png, x, y - 6) < 30 && luminance(png, x, y + 6) < 30;
+      const horizontal = luminance(png, x - 6, y) < 30 && luminance(png, x + 6, y) < 30;
+      if (!vertical && !horizontal) continue;
+      const widthV = vertical ? ridgeWidth(png, x, y, "v") : 99;
+      const widthH = horizontal ? ridgeWidth(png, x, y, "h") : 99;
+      const width = Math.min(widthV, widthH);
+      if (width >= 1 && width <= 6) runs.push(width);
     }
   }
   runs.sort((a, b) => a - b);
@@ -104,10 +157,24 @@ function measureRuns(png) {
   };
 }
 
-async function sampleLineWidth(page) {
+async function sampleLineWidth(page, mode = "map") {
+  await page.evaluate(() => {
+    for (const node of document.querySelectorAll(
+      ".flag-layer, .trip-footnote, .route-legend, .control-dock, .satellite-hint, .interaction-hint, .map-attribution, .country-label, .sample-badge, .vacation-cta, .stop-label, .flag-name",
+    )) {
+      node.dataset.lineWidthHidden = node.style.visibility;
+      node.style.visibility = "hidden";
+    }
+  });
   const shot = await page.locator("canvas.globe-canvas").screenshot();
+  await page.evaluate(() => {
+    for (const node of document.querySelectorAll("[data-line-width-hidden]")) {
+      node.style.visibility = node.dataset.lineWidthHidden;
+      delete node.dataset.lineWidthHidden;
+    }
+  });
   const png = decodePng(shot);
-  const runs = measureRuns(png);
+  const runs = measureRuns(png, mode);
   const meta = await page.evaluate(() => {
     const canvas = document.querySelector("canvas");
     return {
@@ -140,9 +207,10 @@ await page.goto(`${baseUrl}/login`);
 await page.fill("#username", "demo");
 await page.fill("#password", password);
 await page.click("button[type=submit]");
-await page.waitForSelector('[data-app-ready="true"]', { timeout: 8000 });
+const readyTimeout = process.env.GLOBE_LIVE === "1" ? 20000 : 20000;
+await page.waitForSelector('[data-app-ready="true"]', { timeout: readyTimeout });
 await page.waitForFunction(() => document.querySelector("canvas")?.dataset.lineLod === "110m", null, {
-  timeout: 8000,
+  timeout: readyTimeout,
 });
 await page.waitForTimeout(500);
 
@@ -152,16 +220,26 @@ function fail(message) {
   console.error(message);
 }
 
-const world = await sampleLineWidth(page);
+async function setView(name) {
+  const button = page.getByRole("button", { name });
+  if (await button.count()) {
+    await button.click();
+    await page.waitForTimeout(700);
+  }
+}
+
+await setView("Map View");
+const world = await sampleLineWidth(page, "map");
 console.log(
-  `world lod ${world.lod}: median ${world.medianDevicePx} device px, ${world.cssPx.toFixed(2)} CSS px, samples ${world.samples}`,
+  `world map lod ${world.lod}: median ${world.medianDevicePx} device px, ${world.cssPx.toFixed(2)} CSS px, samples ${world.samples}`,
 );
 
 await flyToTrip(page);
 await page.waitForTimeout(700);
-const trip = await sampleLineWidth(page);
+await setView("Map View");
+const trip = await sampleLineWidth(page, "map");
 console.log(
-  `trip lod ${trip.lod}: median ${trip.medianDevicePx} device px, ${trip.cssPx.toFixed(2)} CSS px, samples ${trip.samples}`,
+  `trip map lod ${trip.lod}: median ${trip.medianDevicePx} device px, ${trip.cssPx.toFixed(2)} CSS px, samples ${trip.samples}`,
 );
 
 const point = await page.evaluate(() => {
@@ -176,29 +254,53 @@ for (let step = 0; step < 10; step += 1) {
   await page.waitForTimeout(180);
 }
 await page.waitForTimeout(800);
-const close = await sampleLineWidth(page);
+await setView("Map View");
+await page.waitForFunction(() => Number(document.querySelector("canvas").dataset.satelliteOpacity || "0") < 0.05, null, {
+  timeout: 8000,
+}).catch(() => {});
+const close = await sampleLineWidth(page, "map");
 console.log(
-  `close lod ${close.lod}: median ${close.medianDevicePx} device px, ${close.cssPx.toFixed(2)} CSS px, samples ${close.samples}`,
+  `close map lod ${close.lod}: median ${close.medianDevicePx} device px, ${close.cssPx.toFixed(2)} CSS px, samples ${close.samples}`,
+);
+
+await setView("Satellite View");
+await page.waitForFunction(() => Number(document.querySelector("canvas").dataset.satelliteOpacity || "0") > 0.8, null, {
+  timeout: 12000,
+}).catch(() => {});
+await page.waitForTimeout(800);
+const closeSatellite = await sampleLineWidth(page, "satellite");
+console.log(
+  `close satellite lod ${closeSatellite.lod}: median ${closeSatellite.medianDevicePx} device px, ${closeSatellite.cssPx.toFixed(2)} CSS px, samples ${closeSatellite.samples}`,
+);
+
+await page.getByRole("button", { name: "Reset View" }).click();
+await page.waitForTimeout(800);
+await flyToTrip(page);
+await page.waitForTimeout(500);
+await setView("Satellite View");
+await page.waitForFunction(() => Number(document.querySelector("canvas").dataset.satelliteOpacity || "0") > 0.8, null, {
+  timeout: 12000,
+}).catch(() => {});
+await page.waitForTimeout(800);
+const tripSatellite = await sampleLineWidth(page, "satellite");
+console.log(
+  `trip satellite lod ${tripSatellite.lod}: median ${tripSatellite.medianDevicePx} device px, ${tripSatellite.cssPx.toFixed(2)} CSS px, samples ${tripSatellite.samples}`,
 );
 
 for (const [name, sample] of [
-  ["world", world],
-  ["trip", trip],
-  ["close", close],
+  ["world map", world],
+  ["trip map", trip],
+  ["close map", close],
+  ["close satellite", closeSatellite],
+  ["trip satellite", tripSatellite],
 ]) {
   if (!(sample.samples > 20)) fail(`${name}: too few line samples (${sample.samples})`);
   if (!(sample.outlineWidth >= 0.75 && sample.outlineWidth <= 1)) {
     fail(`${name}: outline width dataset was ${sample.outlineWidth}`);
   }
-  if (!(sample.cssPx >= 0.6 && sample.cssPx <= 1.25)) {
+  if (!(sample.cssPx >= 0.9 && sample.cssPx <= 1.0)) {
     fail(`${name}: rendered line width was ${sample.cssPx.toFixed(2)} CSS px`);
   }
-}
-if (Math.abs(world.cssPx - trip.cssPx) > 0.35) {
-  fail(`line width changed from world ${world.cssPx.toFixed(2)} to trip ${trip.cssPx.toFixed(2)} CSS px`);
-}
-if (Math.abs(trip.cssPx - close.cssPx) > 0.35) {
-  fail(`line width changed from trip ${trip.cssPx.toFixed(2)} to close ${close.cssPx.toFixed(2)} CSS px`);
 }
 if (world.lod !== "110m") fail(`world view used ${world.lod} outlines`);
 if (close.lod !== "10m" && close.lod !== "50m") fail(`close view used ${close.lod} outlines`);

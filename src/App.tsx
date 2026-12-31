@@ -231,24 +231,15 @@ function pinOnlyLayout(markers: ProjectedMarker[]): Map<string, LabelLayout> {
 function attachedLabelCandidates(
   marker: ProjectedMarker,
   labelW: number,
-  labelH: number,
+  _labelH: number,
 ): { x: number; y: number }[] {
   const pole = marker.kind === "scenic" ? 25 : 18;
   const clothTop = marker.y - pole - 1;
-  const candidates: { x: number; y: number }[] = [];
-  for (const dy of [0, -12, 12, -24, 24, -36, 36, -48, 48, -64, 64]) {
-    candidates.push({ x: marker.x + 14, y: clothTop + dy });
-    candidates.push({ x: marker.x - 14 - labelW, y: clothTop + dy });
-    candidates.push({ x: marker.x + 28, y: clothTop + dy });
-    candidates.push({ x: marker.x - 28 - labelW, y: clothTop + dy });
-  }
-  for (const dx of [0, -16, 16, -32, 32, -48, 48]) {
-    candidates.push({ x: marker.x - labelW / 2 + dx, y: clothTop - labelH - 6 });
-    candidates.push({ x: marker.x - labelW / 2 + dx, y: clothTop - labelH - 22 });
-    candidates.push({ x: marker.x - labelW / 2 + dx, y: marker.y + 8 });
-    candidates.push({ x: marker.x - labelW / 2 + dx, y: marker.y + 24 });
-  }
-  return candidates;
+  // Left or right of the flag only. The label stays on the cloth line.
+  return [
+    { x: marker.x + 13, y: clothTop },
+    { x: marker.x - 2 - labelW, y: clothTop },
+  ];
 }
 
 function flagHeight(marker: ProjectedMarker): number {
@@ -828,7 +819,17 @@ export function App({
     return texts;
   }, [trip]);
 
-  const clusteredView = markers.some((marker) => marker.clusterZoom);
+  const clusteredView =
+    markers.some((marker) => marker.clusterZoom) ||
+    markers.some((marker, index) =>
+      marker.visible &&
+      markers.some(
+        (other, otherIndex) =>
+          otherIndex > index &&
+          other.visible &&
+          Math.hypot(other.x - marker.x, other.y - marker.y) < 18,
+      ),
+    );
 
   const flagGroups = useMemo(() => {
     if (!clusteredView) {

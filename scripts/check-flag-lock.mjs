@@ -260,7 +260,7 @@ async function bringStopOnStage(page, stop) {
   if (!stage) return null;
   for (let step = 0; step < 18; step += 1) {
     const point = await page.evaluate(
-      ({ lon, lat }) => document.querySelector("canvas").globeSurface.project(lon, lat),
+      ({ lon, lat }) => document.querySelector("canvas").globeSurface.project(lon, lat, 1.0025),
       stop,
     );
     const onStage =
@@ -312,7 +312,7 @@ async function zoomTo(page, stop, distance) {
         );
         return {
           distance: canvas.globeSurface.distance(),
-          point: canvas.globeSurface.project(lon, lat),
+          point: canvas.globeSurface.project(lon, lat, 1.0025),
           flagged: Boolean(flag),
         };
       },
@@ -349,7 +349,7 @@ async function centerStop(page, stop) {
   const target = { x: stage.x + stage.width * 0.5, y: stage.y + stage.height * 0.48 };
   for (let i = 0; i < 6; i += 1) {
     const point = await page.evaluate(
-      ({ lon, lat }) => document.querySelector("canvas").globeSurface.project(lon, lat),
+      ({ lon, lat }) => document.querySelector("canvas").globeSurface.project(lon, lat, 1.0025),
       stop,
     );
     if (!point) {
@@ -389,8 +389,28 @@ function poleBase(png, flag, scale, origin) {
       const rgb = pixel(png, x, y);
       if (rgb[0] >= 200 && rgb[1] >= 120 && rgb[2] < 130) xs.push(x);
     }
-    if (xs.length < 1 || xs[xs.length - 1] - xs[0] + 1 > maxShaft) continue;
-    shaftX = xs.reduce((sum, x) => sum + x, 0) / xs.length;
+    if (xs.length < 1) continue;
+    // A left-hand name box has a gold border that can enter this window.
+    // Keep the narrow shaft nearest the pin instead of rejecting the row.
+    const runs = [];
+    let run = [xs[0]];
+    for (let i = 1; i < xs.length; i += 1) {
+      if (xs[i] === xs[i - 1] + 1) run.push(xs[i]);
+      else {
+        runs.push(run);
+        run = [xs[i]];
+      }
+    }
+    runs.push(run);
+    const shaft = runs
+      .filter((entry) => entry[entry.length - 1] - entry[0] + 1 <= maxShaft)
+      .sort((a, b) => {
+        const midA = (a[0] + a[a.length - 1]) / 2;
+        const midB = (b[0] + b[b.length - 1]) / 2;
+        return Math.abs(midA - pinX) - Math.abs(midB - pinX);
+      })[0];
+    if (!shaft) continue;
+    shaftX = shaft.reduce((sum, x) => sum + x, 0) / shaft.length;
     // The mast leans 10deg, so the shaft above the pin sits to the right.
     // The pole base is the shaft shifted back onto the pin.
     const rise = Math.max(0, (pinY - y) / scale);
@@ -539,7 +559,7 @@ async function measureVisible(page, scenario) {
   // Map chrome can cover a pole near the edge, so hide it while reading the pole.
   await page.evaluate(() => {
     document.querySelector("canvas")?.globeSurface?.flagLockDebug?.(false);
-    for (const node of document.querySelectorAll(".trip-footnote, .route-legend, .control-dock, .satellite-hint, .interaction-hint, .map-attribution, .country-label, .sample-badge")) {
+    for (const node of document.querySelectorAll(".trip-footnote, .route-legend, .control-dock, .satellite-hint, .interaction-hint, .map-attribution, .country-label, .sample-badge, .flag-name")) {
       node.style.visibility = "hidden";
     }
   });
@@ -547,7 +567,7 @@ async function measureVisible(page, scenario) {
   const stagePng = await page.screenshot({ clip: stageBox });
   const stageShot = decodePng(stagePng);
   await page.evaluate(() => {
-    for (const node of document.querySelectorAll(".trip-footnote, .route-legend, .control-dock, .satellite-hint, .interaction-hint, .map-attribution, .country-label, .sample-badge")) {
+    for (const node of document.querySelectorAll(".trip-footnote, .route-legend, .control-dock, .satellite-hint, .interaction-hint, .map-attribution, .country-label, .sample-badge, .flag-name")) {
       node.style.visibility = "";
     }
   });
@@ -559,7 +579,7 @@ async function measureVisible(page, scenario) {
     if (layer) layer.style.visibility = "hidden";
     // Map chrome sits above the canvas and can cover a stop near the edge.
     // The route vertex is a canvas pixel, so hide that chrome while reading it.
-    for (const node of document.querySelectorAll(".trip-footnote, .route-legend, .control-dock, .satellite-hint, .interaction-hint, .map-attribution, .country-label, .sample-badge")) {
+    for (const node of document.querySelectorAll(".trip-footnote, .route-legend, .control-dock, .satellite-hint, .interaction-hint, .map-attribution, .country-label, .sample-badge, .flag-name")) {
       node.style.visibility = "hidden";
     }
   });
@@ -568,7 +588,7 @@ async function measureVisible(page, scenario) {
   await page.evaluate(() => {
     const layer = document.querySelector(".flag-layer");
     if (layer) layer.style.visibility = "";
-    for (const node of document.querySelectorAll(".trip-footnote, .route-legend, .control-dock, .satellite-hint, .interaction-hint, .map-attribution, .country-label, .sample-badge")) {
+    for (const node of document.querySelectorAll(".trip-footnote, .route-legend, .control-dock, .satellite-hint, .interaction-hint, .map-attribution, .country-label, .sample-badge, .flag-name")) {
       node.style.visibility = "";
     }
   });
