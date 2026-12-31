@@ -73,6 +73,8 @@ export function GlobeCanvas({
         inertia: () => boolean;
         flyToTrip: () => void;
         viewMode: () => string;
+        flagLockDebug: (enabled: boolean) => void;
+        hold: (enabled: boolean) => void;
       };
     };
     surface.globeSurface = {
@@ -82,6 +84,8 @@ export function GlobeCanvas({
       inertia: () => engine.inertiaActive(),
       flyToTrip: () => engine.flyToTrip(),
       viewMode: () => engine.viewModeName(),
+      flagLockDebug: (enabled) => engine.setFlagLockDebug(enabled),
+      hold: (enabled) => engine.setMeasurementHold(enabled),
     };
     void engine.start().then(() => {
       engine.setTripOverlay(tripRef.current);

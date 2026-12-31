@@ -134,6 +134,9 @@ const MAX_DISTANCE = 7.4;
 const FRAME_MARGIN = 1.34;
 const ROUTE_RADIUS = 1.0025;
 const SCENIC_RADIUS = 1.0026;
+// Country names sit on the globe surface. Stop flags must share the route
+// radius: a pole planted at radius 1 parallax-shifts off the raised route,
+// and the gap grows as soon as the stop leaves the view center.
 const MARKER_RADIUS = GLOBE_RADIUS;
 const ROUTE_CORE_WIDTH = 2;
 const ROUTE_CASING_WIDTH = 3.1;
@@ -291,6 +294,9 @@ export class GlobeEngine {
   private detailLayer: THREE.Group | null = null;
   private detailBounds: [number, number, number, number] | null = null;
   private coarseClipped = false;
+  private flagLockDebug: THREE.Points | null = null;
+  private flagLockDebugMap: THREE.CanvasTexture | null = null;
+  private measurementHold = false;
   private detailReady = false;
   private detailLoading: Promise<void> | null = null;
   private midWanted = false;
@@ -435,9 +441,24 @@ export class GlobeEngine {
     return hit ? vectorToLonLat(hit) : null;
   }
 
-  projectSurface(lon: number, lat: number, radius = 1): { x: number; y: number } | null {
+  projectSurface(lon: number, lat: number, radius = ROUTE_RADIUS): { x: number; y: number } | null {
     this.camera.updateMatrixWorld();
     return projectWorld(this.camera, this.canvas, lonLatToVector3(lon, lat, radius));
+  }
+
+  setMeasurementHold(enabled: boolean): void {
+    this.measurementHold = enabled;
+  }
+
+  setFlagLockDebug(enabled: boolean): void {
+    if (!enabled) {
+      if (this.flagLockDebug) this.flagLockDebug.visible = false;
+      this.canvas.dataset.flagLockDebug = "0";
+      return;
+    }
+    this.canvas.dataset.flagLockDebug = "1";
+    this.rebuildFlagLockDebug();
+    if (this.flagLockDebug) this.flagLockDebug.visible = true;
   }
 
   cameraDistance(): number {
@@ -539,6 +560,71 @@ export class GlobeEngine {
     }
     this.refreshMidRivers();
     this.emitMarkers();
+    if (this.canvas.dataset.flagLockDebug === "1") this.rebuildFlagLockDebug();
+  }
+
+  private keepFlagLockDebugOnTop(): void {
+    if (!this.flagLockDebug || this.canvas.dataset.flagLockDebug !== "1") return;
+    // Route rebuilds append new strokes after the debug points. Put the points
+    // back on top so the stop vertex stays visible in the lock test.
+    this.overlays.remove(this.flagLockDebug);
+    this.overlays.add(this.flagLockDebug);
+  }
+
+  private flagLockCrossTexture(): THREE.CanvasTexture {
+    if (this.flagLockDebugMap) return this.flagLockDebugMap;
+    const canvas = document.createElement("canvas");
+    canvas.width = 32;
+    canvas.height = 32;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.clearRect(0, 0, 32, 32);
+      ctx.fillStyle = "#ff00ff";
+      ctx.fillRect(15, 1, 2, 30);
+      ctx.fillRect(1, 15, 30, 2);
+    }
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.magFilter = THREE.NearestFilter;
+    texture.minFilter = THREE.NearestFilter;
+    texture.needsUpdate = true;
+    this.flagLockDebugMap = texture;
+    return texture;
+  }
+
+  private rebuildFlagLockDebug(): void {
+    if (this.flagLockDebug) {
+      this.overlays.remove(this.flagLockDebug);
+      this.flagLockDebug.geometry.dispose();
+      (this.flagLockDebug.material as THREE.Material).dispose();
+      this.flagLockDebug = null;
+    }
+    if (this.tripStops.length === 0) return;
+    const positions: number[] = [];
+    for (const stop of this.tripStops) {
+      const radius = stop.kind === "scenic" ? SCENIC_RADIUS : ROUTE_RADIUS;
+      const point = lonLatToVector3(stop.lon, stop.lat, radius);
+      positions.push(point.x, point.y, point.z);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    // A cross stays measurable when the route covers the stop vertex. The
+    // sprite center is the route point, and the arms stick out past the stroke.
+    const material = new THREE.PointsMaterial({
+      map: this.flagLockCrossTexture(),
+      color: 0xffffff,
+      size: 15,
+      sizeAttenuation: false,
+      depthTest: false,
+      depthWrite: false,
+      transparent: true,
+      alphaTest: 0.4,
+    });
+    const points = new THREE.Points(geometry, material);
+    points.name = "flag-lock-debug";
+    points.renderOrder = 40;
+    points.frustumCulled = false;
+    this.flagLockDebug = points;
+    this.overlays.add(points);
   }
 
   private clearTripOverlay(): void {
@@ -562,6 +648,7 @@ export class GlobeEngine {
     this.cruiseLines.length = 0;
     this.cruiseRoute = [];
     this.cruiseViewKey = "";
+    this.flagLockDebug = null;
   }
 
   private disposeLine(line: Line2): void {
@@ -641,6 +728,7 @@ export class GlobeEngine {
     for (const line of this.cruiseLines) {
       this.syncMaterialResolution(line.material as LineMaterial);
     }
+    this.keepFlagLockDebugOnTop();
   }
 
   private resampleScreenRun(points: THREE.Vector3[], screen: ScreenPoint[]): THREE.Vector3[] {
@@ -777,6 +865,7 @@ export class GlobeEngine {
     for (const line of this.scenicLines) {
       this.syncMaterialResolution(line.material as LineMaterial);
     }
+    this.keepFlagLockDebugOnTop();
   }
 
   private buildFatLineFromPoints(
@@ -949,7 +1038,25 @@ export class GlobeEngine {
     }
   }
 
-  private projectRoutePoint(lon: number, lat: number, width: number, height: number): ScreenPoint | null {
+  private overlayFrame(): { originX: number; originY: number; width: number; height: number } {
+    const canvasRect = this.canvas.getBoundingClientRect();
+    const stageRect = (this.canvas.parentElement ?? this.canvas).getBoundingClientRect();
+    return {
+      originX: canvasRect.left - stageRect.left,
+      originY: canvasRect.top - stageRect.top,
+      width: canvasRect.width || 1,
+      height: canvasRect.height || 1,
+    };
+  }
+
+  private projectRoutePoint(
+    lon: number,
+    lat: number,
+    width: number,
+    height: number,
+    originX = 0,
+    originY = 0,
+  ): ScreenPoint | null {
     if (!Number.isFinite(lon) || !Number.isFinite(lat)) return null;
     lonLatToVector3(lon, lat, ROUTE_RADIUS, this.world);
     if (!Number.isFinite(this.world.x) || !Number.isFinite(this.world.y) || !Number.isFinite(this.world.z)) {
@@ -976,8 +1083,8 @@ export class GlobeEngine {
     ) {
       return null;
     }
-    const x = (this.projected.x * 0.5 + 0.5) * width;
-    const y = (-this.projected.y * 0.5 + 0.5) * height;
+    const x = originX + (this.projected.x * 0.5 + 0.5) * width;
+    const y = originY + (-this.projected.y * 0.5 + 0.5) * height;
     if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 1e6 || Math.abs(y) > 1e6) return null;
     return { x, y };
   }
@@ -985,8 +1092,9 @@ export class GlobeEngine {
   private emitMarkers(): void {
     if (!this.handlers.onMarkers) return;
     this.camera.updateMatrixWorld();
-    const width = this.canvas.clientWidth || 1;
-    const height = this.canvas.clientHeight || 1;
+    const frame = this.overlayFrame();
+    const width = frame.width;
+    const height = frame.height;
     const cameraDir = this.camera.position.clone().normalize();
     const cameraDistance = this.camera.position.length();
     const showLabels =
@@ -998,7 +1106,9 @@ export class GlobeEngine {
         ? cameraDistance > this.framedDistance * 1.04
         : cameraDistance > 2.2;
     const markers = this.tripStops.map((stop) => {
-      lonLatToVector3(stop.lon, stop.lat, MARKER_RADIUS, this.world);
+      // Pole base is the route surface point, not the globe mesh under it.
+      const radius = stop.kind === "scenic" ? SCENIC_RADIUS : ROUTE_RADIUS;
+      lonLatToVector3(stop.lon, stop.lat, radius, this.world);
       const facing = this.world.clone().normalize().dot(cameraDir) > 0.12;
       const view = this.world.clone().applyMatrix4(this.camera.matrixWorldInverse);
       this.projected.copy(this.world).project(this.camera);
@@ -1016,8 +1126,8 @@ export class GlobeEngine {
         this.projected.y <= 1.15;
       return {
         id: stop.id,
-        x: (this.projected.x * 0.5 + 0.5) * width,
-        y: (-this.projected.y * 0.5 + 0.5) * height,
+        x: frame.originX + (this.projected.x * 0.5 + 0.5) * width,
+        y: frame.originY + (-this.projected.y * 0.5 + 0.5) * height,
         visible,
         showLabels,
         clusterZoom,
@@ -1029,7 +1139,7 @@ export class GlobeEngine {
     let routeBroken = true;
     for (let i = 0; i < this.tripRoute.length; i += 1) {
       const [lon, lat] = this.tripRoute[i];
-      const point = this.projectRoutePoint(lon, lat, width, height);
+      const point = this.projectRoutePoint(lon, lat, width, height, frame.originX, frame.originY);
       if (!point) {
         routeBroken = true;
         continue;
@@ -1059,8 +1169,8 @@ export class GlobeEngine {
         Number.isFinite(view.z) &&
         view.z < -this.camera.near &&
         onScreen;
-      const x = (this.projected.x * 0.5 + 0.5) * width;
-      const y = (-this.projected.y * 0.5 + 0.5) * height;
+      const x = frame.originX + (this.projected.x * 0.5 + 0.5) * width;
+      const y = frame.originY + (-this.projected.y * 0.5 + 0.5) * height;
       return {
         id: country.id,
         name: country.name,
@@ -1607,9 +1717,12 @@ export class GlobeEngine {
     if (this.disposed) return;
     this.frameId = requestAnimationFrame(this.animate);
     const now = performance.now();
-    if (this.fly) this.stepFly(now);
-    else this.gestures.update(now);
-    this.controls.update();
+    if (!this.measurementHold) {
+      if (this.fly) this.stepFly(now);
+      else this.gestures.update(now);
+      this.controls.update();
+    }
+    this.camera.updateMatrixWorld();
     this.updateRouteStyle();
     // Let the first frame paint before the 10m tile and its line buffers load.
     if (this.detailArmed) this.updateLevelOfDetail();
@@ -1622,8 +1735,10 @@ export class GlobeEngine {
     for (const material of this.dashedMaterials) {
       material.dashOffset = -this.dashClock;
     }
-    this.emitMarkers();
     this.renderer.render(this.scene, this.camera);
+    // Overlay positions use this frame's camera, after controls and the draw.
+    this.camera.updateMatrixWorld();
+    this.emitMarkers();
   };
 
   private handleContextLost = (event: Event): void => {

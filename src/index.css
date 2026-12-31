@@ -347,7 +347,9 @@ button {
 .flag-layer {
   position: absolute;
   inset: 0;
-  z-index: 2;
+  /* Above the trip footnote and other map chrome. Those panels are translucent,
+     and a pole base underneath them reads as detached from the route. */
+  z-index: 5;
   pointer-events: none;
 }
 
@@ -604,7 +606,7 @@ button {
 .stop-sheet-backdrop {
   position: absolute;
   inset: 0;
-  z-index: 5;
+  z-index: 6;
   display: grid;
   place-items: center;
   padding: 24px;
