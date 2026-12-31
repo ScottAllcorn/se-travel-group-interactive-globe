@@ -169,20 +169,19 @@ for (const viewport of viewports) {
   const tapName = tapStop?.name || "";
 
   const trip = await page.evaluate(() => {
-    const labels = [...document.querySelectorAll(".country-label")]
-      .filter((node) => Number(getComputedStyle(node).opacity) >= 0.4)
-      .map((node) => {
-        const box = node.getBoundingClientRect();
-        return {
-          name: node.textContent || "",
-          left: box.left,
-          right: box.right,
-          top: box.top,
-          bottom: box.bottom,
-          width: box.width,
-          height: box.height,
-        };
-      });
+    const labels = [...document.querySelectorAll(".country-label")].map((node) => {
+      const box = node.getBoundingClientRect();
+      return {
+        name: node.textContent || "",
+        opacity: Number(getComputedStyle(node).opacity),
+        left: box.left,
+        right: box.right,
+        top: box.top,
+        bottom: box.bottom,
+        width: box.width,
+        height: box.height,
+      };
+    });
     const flags = [...document.querySelectorAll(".flag-pin-button")].map((node) => node.getAttribute("aria-label"));
     const names = [...document.querySelectorAll(".flag-name")].map((node) => node.textContent);
     const toast = document.querySelector(".phone-toast");
@@ -242,12 +241,15 @@ for (const viewport of viewports) {
   check(trip.toast.includes("Use Satellite View For Imagery"), `${viewport.name}: satellite toast is visible`);
   check(trip.credit.includes("OpenStreetMap"), `${viewport.name}: map credit stays on the map`);
   for (const label of trip.labels) {
+    const hidden = !(label.opacity >= 0.4);
     check(
-      inside(label, trip.width, trip.height, 0.5),
-      `${viewport.name}: country label ${label.name} is fully on screen (${label.left.toFixed(1)}-${label.right.toFixed(1)})`,
+      hidden || inside(label, trip.width, trip.height, 0.5),
+      hidden
+        ? `${viewport.name}: country label ${label.name} is hidden`
+        : `${viewport.name}: country label ${label.name} is fully on screen (${label.left.toFixed(1)}-${label.right.toFixed(1)})`,
     );
   }
-  const hungary = trip.labels.find((label) => /hungary/i.test(label.name));
+  const hungary = trip.labels.find((label) => /hungary/i.test(label.name) && label.opacity >= 0.4);
   if (hungary) {
     check(hungary.left >= 0 && hungary.right <= trip.width, `${viewport.name}: HUNGARY is fully visible`);
   } else {

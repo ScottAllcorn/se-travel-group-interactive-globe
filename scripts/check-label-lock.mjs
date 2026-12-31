@@ -116,10 +116,12 @@ async function dragAndSample(page, touch, onFrame) {
     }
     await page.mouse.up();
   }
-  for (let i = 0; i < 12; i += 1) {
-    await page.waitForTimeout(40);
-    const sample = await onFrame(`coast-${i}`);
-    if (sample && !sample.inertia && i > 2) break;
+  const settleUntil = Date.now() + 1500;
+  let coast = 0;
+  while (Date.now() < settleUntil) {
+    await page.waitForTimeout(50);
+    await onFrame(`settle-${coast}`);
+    coast += 1;
   }
 }
 
@@ -139,9 +141,12 @@ async function runViewport(browser, viewport) {
     if (zoom.wheel) await zoomMid(page);
     await page.waitForTimeout(250);
     let worst = 0;
+    let worstJump = 0;
     let checked = 0;
+    const previous = new Map();
     const record = async (phase) => {
       const sample = await sampleLabels(page);
+      const seen = new Set();
       for (const label of sample.labels) {
         if (label.dist == null) {
           fail(`${viewport.name} ${zoom.name} ${phase}: ${label.name} had no projected anchor`);
@@ -155,6 +160,23 @@ async function runViewport(browser, viewport) {
             `${viewport.name} ${zoom.name} ${phase}: ${label.name} is ${label.dist.toFixed(2)} px from its outline-radius anchor`,
           );
         }
+        const prior = previous.get(label.name);
+        if (phase.startsWith("settle-") && prior) {
+          const jump = Math.hypot(label.cx - prior.cx, label.cy - prior.cy);
+          const anchorMove = Math.hypot(label.projected.x - prior.projected.x, label.projected.y - prior.projected.y);
+          const slip = Math.abs(jump - anchorMove);
+          worstJump = Math.max(worstJump, slip);
+          if (!(slip < LIMIT_PX)) {
+            fail(
+              `${viewport.name} ${zoom.name} ${phase}: ${label.name} jumped ${slip.toFixed(2)} px off its fixed anchor`,
+            );
+          }
+        }
+        previous.set(label.name, label);
+        seen.add(label.name);
+      }
+      for (const name of [...previous.keys()]) {
+        if (!seen.has(name)) previous.delete(name);
       }
       return sample;
     };
@@ -164,7 +186,7 @@ async function runViewport(browser, viewport) {
     await dragAndSample(page, viewport.touch, record);
     shots.push(await page.screenshot({ type: "png" }));
     console.log(
-      `${viewport.name} ${zoom.name}: worst ${worst.toFixed(2)} px across ${checked} label samples`,
+      `${viewport.name} ${zoom.name}: worst ${worst.toFixed(2)} px, settle jump ${worstJump.toFixed(2)} px across ${checked} label samples`,
     );
     if (checked === 0) fail(`${viewport.name} ${zoom.name}: no visible country label was measured`);
   }
@@ -187,4 +209,4 @@ if (failed) {
   console.error("Country label lock checks failed.");
   process.exit(1);
 }
-console.log("Country labels stay within 2 px of their outline-radius anchors during drag and inertia.");
+console.log("Country labels stay within 2 px of their fixed anchors during drag and the 1.5 s settle.");

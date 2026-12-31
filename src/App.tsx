@@ -819,6 +819,14 @@ function placeFixedCountryLabels(
       );
     };
     const collide = collidesAt(x, y);
+    const margin = 8;
+    const crossesEdge =
+      phone &&
+      stageHeight > 0 &&
+      (x - w / 2 < margin ||
+        x + w / 2 > stageWidth - margin ||
+        y - h / 2 < margin ||
+        y + h / 2 > stageHeight - margin);
     placed.push({
       id: country.id,
       name: country.name,
@@ -829,7 +837,7 @@ function placeFixedCountryLabels(
       w,
       h,
       opacity:
-        (!phone && collide) || !(country.facing > 0.18)
+        crossesEdge || (!phone && collide) || !(country.facing > 0.18)
           ? 0
           : (country.role === "neighbor" ? 0.52 : 0.72) * limbFade(country.facing),
       fontSize,
