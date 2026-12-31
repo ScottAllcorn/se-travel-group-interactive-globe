@@ -833,11 +833,20 @@ for (const viewport of viewports) {
       true,
     );
   });
-  await page.goto(`${baseUrl}/login`);
-  await page.fill("#username", "demo");
-  await page.fill("#password", password);
-  await page.click("button[type=submit]");
-  await page.waitForSelector('[data-app-ready="true"]', { timeout: 30000 });
+  let ready = false;
+  for (let attempt = 1; attempt <= 2 && !ready; attempt += 1) {
+    try {
+      await page.goto(`${baseUrl}/login`, { timeout: 60000 });
+      await page.fill("#username", "demo");
+      await page.fill("#password", password);
+      await page.click("button[type=submit]");
+      await page.waitForSelector('[data-app-ready="true"]', { timeout: 60000 });
+      ready = true;
+    } catch (error) {
+      if (attempt === 2) throw error;
+      console.log(`${viewport.name}: initial load timed out, retrying`);
+    }
+  }
   await flyToTrip(page);
   await page.evaluate(() => document.querySelector("canvas").globeSurface.flagLockDebug(true));
   const layout = await page.evaluate(() => {

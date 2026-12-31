@@ -125,6 +125,37 @@ button {
   pointer-events: none;
 }
 
+.session-user.session-greeting {
+  color: #ffffff;
+  font-family: "Josefin Sans", "Manrope", sans-serif;
+  letter-spacing: 0.04em;
+  text-transform: none;
+}
+
+.session-greeting-line,
+.session-greeting-tagline {
+  margin: 0;
+  text-transform: none;
+  letter-spacing: 0.04em;
+  text-shadow:
+    0 0 8px rgba(8, 8, 8, 0.95),
+    0 1px 2px rgba(8, 8, 8, 0.9);
+}
+
+.session-greeting-line {
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.session-greeting-tagline {
+  margin-top: 2px;
+  color: #f4f4f4;
+  font-size: 13px;
+  font-style: italic;
+  font-weight: 400;
+}
+
 .control-button {
   appearance: none;
   border: 1px solid var(--line);

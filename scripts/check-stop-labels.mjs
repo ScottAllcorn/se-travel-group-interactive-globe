@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
 import { flyToTrip } from "./fly-to-trip.mjs";
+import { artifactPath } from "./artifact-path.mjs";
 
 const baseUrl = process.env.GLOBE_BASE_URL || "http://127.0.0.1:8787";
 const readyTimeout = process.env.GLOBE_LIVE === "1" ? 20000 : 30000;
@@ -91,7 +92,7 @@ for (const viewport of [
     if (!(distance <= 4)) fail(`${viewport.name}: ${label.name} label is ${distance.toFixed(1)} px from its flag`);
   }
   if (viewport.name === "mobile") {
-    await page.screenshot({ path: "/opt/cursor/artifacts/mobile_budapest_label_attached.png" });
+    await page.screenshot({ path: artifactPath("mobile_budapest_label_attached.png") });
   }
   await context.close();
 }

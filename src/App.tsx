@@ -20,7 +20,7 @@ import {
   setRouteClip,
 } from "./globe/routeIndex";
 import { clusterFlags, clusterTripLabel, type FlagCluster } from "./globe/flagClusters";
-import { greetingFor } from "./core/greeting";
+import { greetingFor, msUntilGreetingChange } from "./core/greeting";
 
 type SourceLink = { name: string; url: string };
 
@@ -461,6 +461,7 @@ const CHROME_SELECTORS = [
   ".interaction-hint",
   ".control-dock",
   ".map-attribution",
+  ".session-user",
 ];
 
 const PHONE_CHROME_SELECTORS = [
@@ -477,6 +478,28 @@ const PHONE_LAYOUT_QUERY =
 
 function phoneLayoutMatches(): boolean {
   return typeof window !== "undefined" && window.matchMedia(PHONE_LAYOUT_QUERY).matches;
+}
+
+function nearestRoutePoint(point: { x: number; y: number }, route: ScreenPoint[]): { x: number; y: number } | null {
+  let best: { x: number; y: number } | null = null;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (let i = 1; i < route.length; i += 1) {
+    if (route[i].gap) continue;
+    const a = route[i - 1];
+    const b = route[i];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len2 = dx * dx + dy * dy || 1e-9;
+    const t = Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / len2));
+    const x = a.x + t * dx;
+    const y = a.y + t * dy;
+    const dist = Math.hypot(point.x - x, point.y - y);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = { x, y };
+    }
+  }
+  return best;
 }
 
 function chromeObstacles(stageLeft: number, stageTop: number): Rect[] {
@@ -893,12 +916,23 @@ export function App({
   }, []);
 
   useEffect(() => {
-    if (!phoneLayout) return;
-    const tick = () => setGreetingNow(new Date());
-    tick();
-    const timer = window.setInterval(tick, 30000);
-    return () => window.clearInterval(timer);
-  }, [phoneLayout]);
+    let timer = 0;
+    const refresh = () => {
+      window.clearTimeout(timer);
+      const current = new Date();
+      setGreetingNow(current);
+      timer = window.setTimeout(refresh, msUntilGreetingChange(current));
+    };
+    refresh();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
 
   useEffect(() => {
     if (!phoneLayout) {
@@ -963,8 +997,15 @@ export function App({
         singles: markers.filter((marker) => marker.visible),
       };
     }
-    return clusterFlags(markers, stageSize.width, stageSize.height);
-  }, [markers, stageSize, clusteredView]);
+    const grouped = clusterFlags(markers, stageSize.width, stageSize.height);
+    return {
+      ...grouped,
+      clusters: grouped.clusters.map((cluster) => {
+        const planted = nearestRoutePoint(cluster, routeScreen);
+        return planted ? { ...cluster, x: planted.x, y: planted.y } : cluster;
+      }),
+    };
+  }, [markers, stageSize, clusteredView, routeScreen]);
 
   const layoutMarkers = useMemo(() => {
     const source = !clusteredView
@@ -1096,7 +1137,13 @@ export function App({
 
   const sampleLoaded = trips.some((entry) => entry.isSample);
   const openIndustries = industryItems(openStop?.about.industries);
-  const greeting = greetingFor(greetingNow, displayName || username || "");
+  const greeting = greetingFor(
+    greetingNow,
+    previewCustomers.find((customer) => customer.id === previewCustomerId)?.name ||
+      displayName ||
+      username ||
+      "",
+  );
 
   return (
     <div
@@ -1389,7 +1436,12 @@ export function App({
           </form>
         </div>
       ) : null}
-      {!phoneLayout && username ? <p className="session-user">{username}</p> : null}
+      {!phoneLayout && username ? (
+        <div className="session-user session-greeting">
+          <p className="session-greeting-line">{greeting.line1}</p>
+          <p className="session-greeting-tagline">{greeting.line2}</p>
+        </div>
+      ) : null}
 
       {trip && viewMode === "world" ? (
         <button

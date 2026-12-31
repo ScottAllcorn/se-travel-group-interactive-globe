@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
 import { flyToTrip } from "./fly-to-trip.mjs";
+import { artifactPath } from "./artifact-path.mjs";
 
 const baseUrl = process.env.GLOBE_BASE_URL || "http://127.0.0.1:8787";
 const atlas = JSON.parse(readFileSync(new URL("../data/countries-10m.json", import.meta.url), "utf8"));
@@ -491,7 +492,7 @@ async function checkSlovakiaMidSatellite() {
     console.error(`desktop: Slovakia label is ${clearance.toFixed(1)} px from the border`);
     failed = true;
   }
-  await page.screenshot({ path: "/opt/cursor/artifacts/slovakia_mid_satellite_halo.png" });
+  await page.screenshot({ path: artifactPath("slovakia_mid_satellite_halo.png") });
   await context.close();
 }
 

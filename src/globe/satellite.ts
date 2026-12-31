@@ -6,7 +6,7 @@ const TILE_PROXY = "/api/tiles/imagery";
 // route once the camera is close and the view is off the screen center.
 const IMAGERY_RADIUS = 1.00235;
 const MAX_CONCURRENT = 4;
-const MAX_TILES = 80;
+const MAX_TILES = 120;
 const WORLD_TILE_BUDGET = 64;
 const MIN_ZOOM = 2;
 const MAX_ZOOM = 16;
@@ -129,11 +129,82 @@ function visibleLonLat(camera: THREE.PerspectiveCamera): {
   };
 }
 
-function chooseZoom(spanKm: number, widthPx: number, lat: number): number {
-  const metersPerPixel = (spanKm * 1000) / Math.max(widthPx, 1);
+export function cappedPixelRatio(dpr: number): number {
+  return Math.min(Math.max(dpr || 1, 1), 2);
+}
+
+/** Zoom whose 256 px tile is about one texel per device pixel. */
+export function imageryZoomForTile(tileDevicePx: number, sampleZoom: number): number {
+  const zoom = sampleZoom + Math.log2(Math.max(tileDevicePx, 1) / 256);
+  return THREE.MathUtils.clamp(Math.round(zoom), MIN_ZOOM, MAX_ZOOM);
+}
+
+export function expectedImageryZoom(spanKm: number, cssWidth: number, dpr: number, lat: number): number {
+  const deviceWidth = Math.max(cssWidth, 1) * cappedPixelRatio(dpr);
+  const metersPerPixel = (spanKm * 1000) / deviceWidth;
   const latScale = Math.max(0.2, Math.cos(THREE.MathUtils.degToRad(lat)));
   const zoom = Math.log2((40075016.686 * latScale) / (256 * Math.max(metersPerPixel, 1)));
   return THREE.MathUtils.clamp(Math.round(zoom), MIN_ZOOM, MAX_ZOOM);
+}
+
+function tileScreenSize(
+  camera: THREE.PerspectiveCamera,
+  zoom: number,
+  x: number,
+  y: number,
+  cssWidth: number,
+  cssHeight: number,
+): number | null {
+  const n = 2 ** zoom;
+  const corners: [number, number][] = [
+    [x, y],
+    [x + 1, y],
+    [x, y + 1],
+    [x + 1, y + 1],
+  ];
+  const points: { x: number; y: number }[] = [];
+  for (const [tx, ty] of corners) {
+    const lon = (tx / n) * 360 - 180;
+    const lat = mercatorYToLat(Math.min(0.999, Math.max(0.001, ty / n)));
+    const world = lonLatToVector3(lon, lat, 1);
+    const facing = world.clone().normalize().dot(camera.position.clone().normalize());
+    if (!(facing > 0.05)) return null;
+    const projected = world.project(camera);
+    if (!Number.isFinite(projected.x) || !Number.isFinite(projected.y) || projected.z > 1) return null;
+    points.push({
+      x: (projected.x * 0.5 + 0.5) * cssWidth,
+      y: (-projected.y * 0.5 + 0.5) * cssHeight,
+    });
+  }
+  const width = Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y);
+  const height = Math.hypot(points[2].x - points[0].x, points[2].y - points[0].y);
+  const size = Math.max(width, height);
+  return Number.isFinite(size) && size > 1 ? size : null;
+}
+
+function chooseZoomFromScreen(
+  camera: THREE.PerspectiveCamera,
+  cssWidth: number,
+  cssHeight: number,
+  dpr: number,
+  lon: number,
+  lat: number,
+): { zoom: number; needed: number } {
+  const sampleZoom = 6;
+  const cssSize = tileScreenSize(
+    camera,
+    sampleZoom,
+    lonToTileX(lon, sampleZoom),
+    latToTileY(lat, sampleZoom),
+    cssWidth,
+    cssHeight,
+  );
+  const needed = cssSize
+    ? imageryZoomForTile(cssSize * cappedPixelRatio(dpr), sampleZoom)
+    : expectedImageryZoom(viewSpanKm(camera), cssWidth, dpr, lat);
+  // Stay on the level the screen needs. One extra level is the sharpest allowed.
+  const zoom = Math.min(needed, MAX_ZOOM);
+  return { zoom, needed };
 }
 
 function tileRadius(): number {
@@ -205,7 +276,12 @@ export class SatelliteLayer {
   tilesRequested = 0;
   tilesLoaded = 0;
   tilesVisible = 0;
+  chosenZoom = 0;
+  neededZoom = 0;
   private anisotropy = 4;
+  private loadTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingLoad: (() => void) | null = null;
+  private lastCameraKey = "";
 
   constructor() {
     this.group.name = "satellite-tiles";
@@ -244,7 +320,12 @@ export class SatelliteLayer {
     return this.opacity;
   }
 
-  update(camera: THREE.PerspectiveCamera, widthPx: number): void {
+  update(
+    camera: THREE.PerspectiveCamera,
+    cssWidth: number,
+    cssHeight: number,
+    dpr: number,
+  ): void {
     if (!this.enabled || this.mode === "map") {
       this.opacity = 0;
       this.tilesVisible = 0;
@@ -261,27 +342,27 @@ export class SatelliteLayer {
     }
 
     const bounds = visibleLonLat(camera);
+    const midLon = bounds ? (bounds.west + bounds.east) / 2 : 0;
     const midLat = bounds ? (bounds.north + bounds.south) / 2 : 20;
-    let zoom = chooseZoom(span, widthPx, midLat);
-    if (span > 4000) zoom = Math.min(zoom, 5);
+    const picked = chooseZoomFromScreen(camera, cssWidth, cssHeight, dpr, midLon, midLat);
+    let zoom = picked.zoom;
+    this.neededZoom = picked.needed;
     const budget = span > 8000 ? WORLD_TILE_BUDGET : MAX_TILES;
-    // A close view spans only a few degrees. Treating that as "wide" used to
-    // enumerate the whole hemisphere, blow the tile budget, and drop to a
-    // stretched low-zoom parent. Hemisphere enumeration is only for world and
-    // mid views, or when the sampled bounds are missing or cross the date line.
+    // Load the tiles in view. Hemisphere enumeration is only for a missing
+    // bound or a view that crosses the date line.
     const lonSpan = bounds ? bounds.east - bounds.west : 360;
-    const wide = span > 1200 || !bounds || lonSpan > 180;
-    const tileBounds = wide ? null : bounds;
+    const tileBounds = !bounds || lonSpan > 180 ? null : bounds;
     let tiles = this.tilesForCamera(camera, tileBounds, zoom);
     while (tiles.length > budget && zoom > MIN_ZOOM) {
       zoom -= 1;
       tiles = this.tilesForCamera(camera, tileBounds, zoom);
     }
+    this.chosenZoom = zoom;
     let baseZoom = Math.min(zoom, 4);
-    let baseTiles = this.tilesForCamera(camera, null, baseZoom);
+    let baseTiles = this.tilesForCamera(camera, tileBounds, baseZoom);
     while (baseTiles.length > WORLD_TILE_BUDGET && baseZoom > MIN_ZOOM) {
       baseZoom -= 1;
-      baseTiles = this.tilesForCamera(camera, null, baseZoom);
+      baseTiles = this.tilesForCamera(camera, tileBounds, baseZoom);
     }
     this.tilesVisible = tiles.length;
     const requestId = `${baseZoom}/${zoom}:${tiles.map((tile) => `${tile.x},${tile.y}`).join(";")}`;
@@ -290,19 +371,41 @@ export class SatelliteLayer {
       ...tiles.map((tile) => tileKey(zoom, tile.x, tile.y)),
     ]);
     this.syncVisibleTiles();
-    if (requestId === this.lastRequest) {
+    const cameraKey = `${camera.position.x.toFixed(4)},${camera.position.y.toFixed(4)},${camera.position.z.toFixed(4)},${camera.quaternion.x.toFixed(4)},${camera.quaternion.y.toFixed(4)}`;
+    const moving = this.lastCameraKey !== "" && cameraKey !== this.lastCameraKey;
+    this.lastCameraKey = cameraKey;
+    const apply = () => {
+      if (requestId === this.lastRequest) {
+        this.pump();
+        this.trimCache();
+        return;
+      }
+      this.lastRequest = requestId;
+      this.queue.length = 0;
+      for (const tile of [...baseTiles.map((entry) => ({ z: baseZoom, ...entry })), ...tiles.map((entry) => ({ z: zoom, ...entry }))]) {
+        const key = tileKey(tile.z, tile.x, tile.y);
+        if (!this.tiles.has(key) && !this.pending.has(key)) this.queue.push(tile);
+      }
       this.pump();
       this.trimCache();
+    };
+    if (moving && this.lastRequest !== "") {
+      this.pendingLoad = apply;
+      if (this.loadTimer) clearTimeout(this.loadTimer);
+      this.loadTimer = setTimeout(() => {
+        this.loadTimer = null;
+        const next = this.pendingLoad;
+        this.pendingLoad = null;
+        next?.();
+      }, 180);
       return;
     }
-    this.lastRequest = requestId;
-    this.queue.length = 0;
-    for (const tile of [...baseTiles.map((entry) => ({ z: baseZoom, ...entry })), ...tiles.map((entry) => ({ z: zoom, ...entry }))]) {
-      const key = tileKey(tile.z, tile.x, tile.y);
-      if (!this.tiles.has(key) && !this.pending.has(key)) this.queue.push(tile);
+    if (this.loadTimer) {
+      clearTimeout(this.loadTimer);
+      this.loadTimer = null;
+      this.pendingLoad = null;
     }
-    this.pump();
-    this.trimCache();
+    apply();
   }
 
   private syncVisibleTiles(): void {
@@ -342,6 +445,9 @@ export class SatelliteLayer {
   }
 
   dispose(): void {
+    if (this.loadTimer) clearTimeout(this.loadTimer);
+    this.loadTimer = null;
+    this.pendingLoad = null;
     for (const loaded of this.tiles.values()) {
       loaded.mesh.geometry.dispose();
       loaded.texture.dispose();

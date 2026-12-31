@@ -1560,8 +1560,13 @@ export class GlobeEngine {
     this.canvas.dataset.satelliteTiles = String(this.satellite.tilesLoaded);
     this.canvas.dataset.satelliteVisible = String(this.satellite.tilesVisible);
     this.canvas.dataset.satelliteRequested = String(this.satellite.tilesRequested);
+    this.canvas.dataset.satelliteZoom = String(this.satellite.chosenZoom);
+    this.canvas.dataset.satelliteNeededZoom = String(this.satellite.neededZoom);
     this.canvas.dataset.imageryMode = this.satellite.getMode();
     this.canvas.dataset.viewSpanKm = viewSpanKm(this.camera).toFixed(1);
+    const look = this.camera.position.clone().normalize();
+    const lat = 90 - THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(look.y, -1, 1)));
+    this.canvas.dataset.viewLat = lat.toFixed(2);
     this.setImageryVisible(opacity > 0.01);
   }
 
@@ -1746,7 +1751,12 @@ export class GlobeEngine {
     if (this.detailArmed) this.updateLevelOfDetail();
     else this.detailArmed = true;
     const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
-    this.satellite.update(this.camera, (this.canvas.clientWidth || 1) * pixelRatio);
+    this.satellite.update(
+      this.camera,
+      this.canvas.clientWidth || 1,
+      this.canvas.clientHeight || 1,
+      pixelRatio,
+    );
     this.applyImageryStyle();
     this.applyLodFade();
     this.dashClock += 0.0007;
