@@ -726,91 +726,6 @@ function countryLabelSize(
   };
 }
 
-type PhoneAnchor = { lon: number; lat: number };
-
-function projectStagePoint(lon: number, lat: number, stageLeft: number, stageTop: number) {
-  const canvas = document.querySelector("canvas") as
-    | (HTMLCanvasElement & {
-        globeSurface?: {
-          project: (lon: number, lat: number, radius?: number) => { x: number; y: number } | null;
-        };
-      })
-    | null;
-  const point = canvas?.globeSurface?.project(lon, lat, LINE_RADIUS);
-  if (!point) return null;
-  return { x: point.x - stageLeft, y: point.y - stageTop };
-}
-
-function labelFitsStage(
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  stageWidth: number,
-  stageHeight: number,
-  margin = 8,
-) {
-  return (
-    x - w / 2 >= margin &&
-    x + w / 2 <= stageWidth - margin &&
-    y - h / 2 >= margin &&
-    y + h / 2 <= stageHeight - margin
-  );
-}
-
-function visiblePhoneAnchor(
-  atlas: CountryAtlas | null,
-  name: string,
-  w: number,
-  h: number,
-  stageWidth: number,
-  stageHeight: number,
-  stageLeft: number,
-  stageTop: number,
-): (PhoneAnchor & { x: number; y: number }) | null {
-  const country = atlas?.countries.find((entry) => entry.name === name);
-  const canvas = document.querySelector("canvas") as
-    | (HTMLCanvasElement & {
-        globeSurface?: { pick: (clientX: number, clientY: number) => { lon: number; lat: number } | null };
-      })
-    | null;
-  if (!country || !canvas?.globeSurface?.pick) return null;
-  let sumX = 0;
-  let sumY = 0;
-  let count = 0;
-  for (const polygon of country.polygons) {
-    for (const ring of polygon) {
-      for (const [lon, lat] of ring) {
-        const point = projectStagePoint(lon, lat, stageLeft, stageTop);
-        if (!point) continue;
-        if (point.x < 0 || point.y < 0 || point.x > stageWidth || point.y > stageHeight) continue;
-        sumX += point.x;
-        sumY += point.y;
-        count += 1;
-      }
-    }
-  }
-  if (!count) return null;
-  const cx = sumX / count;
-  const cy = sumY / count;
-  for (let radius = 0; radius <= 48; radius += 8) {
-    for (let dy = -radius; dy <= radius; dy += 8) {
-      for (let dx = -radius; dx <= radius; dx += 8) {
-        if (radius > 0 && Math.max(Math.abs(dx), Math.abs(dy)) !== radius) continue;
-        const x = cx + dx;
-        const y = cy + dy;
-        if (!labelFitsStage(x, y, w, h, stageWidth, stageHeight)) continue;
-        const hit = canvas.globeSurface.pick(stageLeft + x, stageTop + y);
-        if (!hit) continue;
-        const projected = projectStagePoint(hit.lon, hit.lat, stageLeft, stageTop);
-        if (!projected || !labelFitsStage(projected.x, projected.y, w, h, stageWidth, stageHeight)) continue;
-        return { lon: hit.lon, lat: hit.lat, x: projected.x, y: projected.y };
-      }
-    }
-  }
-  return null;
-}
-
 function placeFixedCountryLabels(
   countries: ProjectedCountry[],
   markers: ProjectedMarker[],
@@ -968,7 +883,6 @@ export function App({
   };
   const [routeScreen, setRouteScreen] = useState<ScreenPoint[]>([]);
   const [countryPoints, setCountryPoints] = useState<ProjectedCountry[]>([]);
-  const phoneAnchors = useRef<Record<string, PhoneAnchor>>({});
   const [atlas, setAtlas] = useState<CountryAtlas | null>(null);
   const [labelSizes, setLabelSizes] = useState<Record<string, LabelSize>>({});
   const [countrySizes, setCountrySizes] = useState<Record<string, LabelSize>>({});
@@ -1363,44 +1277,8 @@ export function App({
     const spanKm = Number(document.querySelector("canvas")?.dataset.viewSpanKm || "0");
     const phoneWorld = phoneLayout && spanKm > PHONE_COUNTRY_LABEL_SPAN_KM;
     const disk = readGlobeDisk();
-    const stage = document.querySelector(".globe-stage")?.getBoundingClientRect();
-    const stageLeft = stage?.left ?? 0;
-    const stageTop = stage?.top ?? 0;
-    const canvas = document.querySelector("canvas") as
-      | (HTMLCanvasElement & { globeSurface?: { busy?: () => boolean } })
-      | null;
-    const cameraBusy = Boolean(canvas?.globeSurface?.busy?.());
-    const anchoredPoints = !phoneLayout
-      ? countryPoints
-      : countryPoints.map((country) => {
-          const compact = stageSize.width < 760;
-          const { w, h } = countryLabelSize(country, countrySizes, compact);
-          const cached = phoneAnchors.current[country.name];
-          if (cameraBusy && cached) {
-            const point = projectStagePoint(cached.lon, cached.lat, stageLeft, stageTop);
-            if (!point) return country;
-            return { ...country, lon: cached.lon, lat: cached.lat, x: point.x, y: point.y };
-          }
-          if (labelFitsStage(country.x, country.y, w, h, stageSize.width, stageSize.height)) {
-            phoneAnchors.current[country.name] = { lon: country.lon, lat: country.lat };
-            return country;
-          }
-          const visible = visiblePhoneAnchor(
-            atlas,
-            country.name,
-            w,
-            h,
-            stageSize.width,
-            stageSize.height,
-            stageLeft,
-            stageTop,
-          );
-          if (!visible) return country;
-          phoneAnchors.current[country.name] = { lon: visible.lon, lat: visible.lat };
-          return { ...country, lon: visible.lon, lat: visible.lat, x: visible.x, y: visible.y };
-        });
     return placeFixedCountryLabels(
-      anchoredPoints,
+      countryPoints,
       clusteredView ? layoutMarkers : markers,
       repairedMarkers,
       stageSize.width,
