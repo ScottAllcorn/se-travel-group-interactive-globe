@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { inflateSync } from "node:zlib";
 import { chromium } from "playwright";
 import { flyToTrip } from "./fly-to-trip.mjs";
+import { firstTripStop } from "./trip-stop.mjs";
 
 const baseUrl = process.env.GLOBE_BASE_URL || "http://127.0.0.1:8787";
 const live = process.env.GLOBE_LIVE === "1";
@@ -375,10 +376,12 @@ for (const viewport of [
         });
       }
       for (let step = 1; step <= coverageSteps; step += 1) {
-        const point = await page.evaluate(() => {
+        const point = await page.evaluate(async () => {
           const canvas = document.querySelector("canvas");
           const rect = canvas.getBoundingClientRect();
-          return canvas.globeSurface.project(19.049199, 47.490694) || {
+          const payload = await fetch("/api/trips", { cache: "no-store" }).then((response) => response.json());
+          const stop = payload.trips?.[0]?.stops?.[0];
+          return (stop && canvas.globeSurface.project(stop.lon, stop.lat)) || {
             x: rect.left + rect.width / 2,
             y: rect.top + rect.height / 2,
           };
@@ -420,10 +423,12 @@ for (const viewport of [
   }
   await lockMapView(page);
   for (let step = 1; step <= coverageSteps; step += 1) {
-    const point = await page.evaluate(() => {
+    const point = await page.evaluate(async () => {
       const canvas = document.querySelector("canvas");
       const rect = canvas.getBoundingClientRect();
-      return canvas.globeSurface.project(19.049199, 47.490694) || {
+      const payload = await fetch("/api/trips", { cache: "no-store" }).then((response) => response.json());
+      const stop = payload.trips?.[0]?.stops?.[0];
+      return (stop && canvas.globeSurface.project(stop.lon, stop.lat)) || {
         x: rect.left + rect.width / 2,
         y: rect.top + rect.height / 2,
       };
@@ -447,10 +452,12 @@ for (const viewport of [
   });
   await flyToTrip(page);
   for (let step = 1; step <= coverageSteps; step += 1) {
-    const point = await page.evaluate(() => {
+    const point = await page.evaluate(async () => {
       const canvas = document.querySelector("canvas");
       const rect = canvas.getBoundingClientRect();
-      return canvas.globeSurface.project(19.049199, 47.490694) || {
+      const payload = await fetch("/api/trips", { cache: "no-store" }).then((response) => response.json());
+      const stop = payload.trips?.[0]?.stops?.[0];
+      return (stop && canvas.globeSurface.project(stop.lon, stop.lat)) || {
         x: rect.left + rect.width / 2,
         y: rect.top + rect.height / 2,
       };

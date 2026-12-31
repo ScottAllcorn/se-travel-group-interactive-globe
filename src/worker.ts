@@ -278,17 +278,7 @@ export default {
       return handleSampleData(db, request);
     }
 
-    if (
-      (pathname === "/geo/countries-110m.geojson" ||
-        pathname === "/geo/rivers-110m.json" ||
-        pathname === "/geo/countries-50m.geojson" ||
-        pathname === "/geo/rivers-50m.json" ||
-        pathname === "/geo/countries-10m.json" ||
-        pathname === "/geo/danube-region-10m.json" ||
-        pathname === "/geo/detail-tiles.json" ||
-        pathname === "/geo/country-label-overrides.json") &&
-      request.method === "GET"
-    ) {
+    if (/^\/geo\/[a-z0-9][a-z0-9._-]*\.(json|geojson)$/.test(pathname) && request.method === "GET") {
       const asset = await serveAsset(env, request);
       const headers = new Headers(asset.headers);
       const version = url.searchParams.get("v") || "";

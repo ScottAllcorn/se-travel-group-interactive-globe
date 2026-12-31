@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { inflateSync } from "node:zlib";
 import { chromium } from "playwright";
 import { flyToTrip } from "./fly-to-trip.mjs";
+import { tripStops } from "./trip-stop.mjs";
 
 const baseUrl = process.env.GLOBE_BASE_URL || "http://127.0.0.1:8787";
 
@@ -128,16 +129,18 @@ for (const viewport of [
   await page.click("button[type=submit]");
   await page.waitForSelector('[data-app-ready="true"]', { timeout: 30000 });
   await flyToTrip(page);
+  const stops = await tripStops(page);
+  const closeStop = stops[Math.min(2, Math.max(0, stops.length - 1))] ?? null;
   await page.getByRole("button", { name: "Satellite View" }).click();
   for (let i = 0; i < 14; i += 1) {
-    const state = await page.evaluate(() => {
+    const state = await page.evaluate((stop) => {
       const canvas = document.querySelector("canvas");
       return {
         distance: canvas.globeSurface.distance(),
-        point: canvas.globeSurface.project(16.407493, 48.227097),
+        point: stop ? canvas.globeSurface.project(stop.lon, stop.lat) : null,
         opacity: Number(canvas.dataset.satelliteOpacity || "0"),
       };
-    });
+    }, closeStop);
     if (state.distance <= 1.04) break;
     if (state.point) {
       await page.mouse.move(state.point.x, state.point.y);

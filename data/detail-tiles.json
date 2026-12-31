@@ -2,7 +2,7 @@
   "tiles": [
     {
       "id": "central-europe",
-      "url": "/geo/danube-region-10m.json",
+      "url": "/geo/central-europe-10m.json",
       "bbox": [7, 43.5, 24, 52.5]
     }
   ]

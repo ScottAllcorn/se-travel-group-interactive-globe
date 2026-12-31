@@ -24,14 +24,16 @@ function fail(message) {
 }
 
 async function framed(page) {
-  return page.evaluate(() => {
+  return page.evaluate(async () => {
     const canvas = document.querySelector("canvas");
-    const point = canvas.globeSurface.project(19.049199, 47.490694);
+    const payload = await fetch("/api/trips", { cache: "no-store" }).then((response) => response.json());
+    const stop = payload.trips?.[0]?.stops?.[0];
+    const point = stop ? canvas.globeSurface.project(stop.lon, stop.lat) : null;
     const rect = canvas.getBoundingClientRect();
     return {
       mode: document.querySelector("[data-view-mode]")?.getAttribute("data-view-mode") || "",
       span: Number(canvas.dataset.viewSpanKm || "0"),
-      budapestOnScreen: Boolean(
+      startOnScreen: Boolean(
         point &&
           point.x >= rect.left &&
           point.x <= rect.right &&
@@ -77,13 +79,13 @@ for (const viewport of [
     }
     const state = await framed(page);
     const spanMax = viewport.name === "mobile" ? 2200 : 900;
-    if (state.mode !== "trip" || !state.budapestOnScreen || !(state.span > 400 && state.span < spanMax)) {
+    if (state.mode !== "trip" || !state.startOnScreen || !(state.span > 400 && state.span < spanMax)) {
       fail(
-        `${viewport.name} attempt ${attempt}: framing mode ${state.mode}, span ${state.span.toFixed(1)} km, Budapest ${state.budapestOnScreen}`,
+        `${viewport.name} attempt ${attempt}: framing mode ${state.mode}, span ${state.span.toFixed(1)} km, first stop ${state.startOnScreen}`,
       );
     } else {
       console.log(
-        `${viewport.name} attempt ${attempt}: Budapest framing, span ${state.span.toFixed(1)} km`,
+        `${viewport.name} attempt ${attempt}: first-stop framing, span ${state.span.toFixed(1)} km`,
       );
     }
     await context.close();

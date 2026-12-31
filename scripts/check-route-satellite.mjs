@@ -134,7 +134,15 @@ for (const viewport of [
   await page.waitForSelector('[data-app-ready="true"]', { timeout: 30000 });
   await flyToTrip(page);
 
-  const budapest = { lon: 19.049199, lat: 47.490694 };
+  const budapest = await page.evaluate(async () => {
+    const payload = await fetch("/api/trips", { cache: "no-store" }).then((response) => response.json());
+    return payload.trips?.[0]?.stops?.[0] ?? null;
+  });
+  if (!budapest) {
+    fail(`${viewport.name}: the trip has no stops`);
+    await context.close();
+    continue;
+  }
   for (let step = 0; step < 40; step += 1) {
     const state = await page.evaluate((stop) => {
       const canvas = document.querySelector("canvas");
@@ -146,7 +154,7 @@ for (const viewport of [
     }, budapest);
     if (state.opacity >= 0.95 && state.span < 120) break;
     if (!state.point) {
-      fail(`${viewport.name}: Budapest left the view before the satellite close-up`);
+      fail(`${viewport.name}: the first stop left the view before the satellite close-up`);
       break;
     }
     await wheelAt(page, state.point, -100);

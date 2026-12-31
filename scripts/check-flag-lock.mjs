@@ -6,11 +6,7 @@ import { flyToTrip } from "./fly-to-trip.mjs";
 const baseUrl = process.env.GLOBE_BASE_URL || "http://127.0.0.1:8787";
 const LIMIT_PX = 2;
 
-let stops = [
-  { name: "Vienna", lon: 16.407493, lat: 48.227097 },
-  { name: "Budapest", lon: 19.049199, lat: 47.490694 },
-  { name: "Krems", lon: 15.58, lat: 48.398863 },
-];
+let stops = [];
 
 async function loadTripStops(page) {
   const payload = await page.evaluate(async () => {
@@ -41,12 +37,10 @@ const drags = [
 ];
 
 function sampledStop(zoomName) {
-  const named = { close: "Vienna", mid: "Budapest", far: "Krems" }[zoomName];
-  const match = stops.find((stop) => stop.name === named);
-  if (match) return match;
-  if (zoomName === "close") return stops[0];
-  if (zoomName === "far") return stops[stops.length - 1];
-  return stops[Math.floor((stops.length - 1) / 2)] ?? stops[0];
+  if (stops.length === 0) throw new Error("The test trip has no stops.");
+  if (zoomName === "close") return stops[Math.min(2, stops.length - 1)];
+  if (zoomName === "far") return stops[Math.min(3, stops.length - 1)];
+  return stops[0];
 }
 
 function readPassword() {

@@ -33,8 +33,8 @@ export function viteStaticCopy() {
         path.join(destDir, "rivers-50m.json"),
       );
       await copyFile(
-        path.resolve("data/danube-region-10m.json"),
-        path.join(destDir, "danube-region-10m.json"),
+        path.resolve("data/central-europe-10m.json"),
+        path.join(destDir, "central-europe-10m.json"),
       );
       await copyFile(
         path.resolve("data/countries-10m.json"),

@@ -439,11 +439,23 @@ async function checkCountryMidSatellite(countryName) {
   const page = await context.newPage();
   await login(page);
   const satellite = page.getByRole("button", { name: "Satellite View" });
-  if (await satellite.count()) await satellite.click();
+  if (await satellite.isVisible().catch(() => false)) await satellite.click();
   await page.waitForFunction(() => Number(document.querySelector("canvas").dataset.satelliteOpacity || "0") > 0.8, null, {
     timeout: 12000,
   }).catch(() => {});
   await wheelOut(page, 2);
+  for (let step = 0; step < 8; step += 1) {
+    const present = await page.locator(`.country-label[data-country="${countryName}"]`).count();
+    if (present > 0) break;
+    await wheelOut(page, 1);
+  }
+  // A close trip can already be in automatic imagery, so the button reads Map View.
+  // Zooming out can drop that fade. Force Satellite View again before the halo check.
+  const satelliteAgain = page.getByRole("button", { name: "Satellite View" });
+  if (await satelliteAgain.isVisible().catch(() => false)) await satelliteAgain.click();
+  await page.waitForFunction(() => Number(document.querySelector("canvas").dataset.satelliteOpacity || "0") > 0.8, null, {
+    timeout: 12000,
+  }).catch(() => {});
   await page.waitForTimeout(500);
   const view = await page.evaluate(({ borderRings, countryName }) => {
     const stage = document.querySelector(".globe-stage").getBoundingClientRect();
@@ -836,11 +848,29 @@ async function checkDesktopWorldLabels() {
   });
   const page = await context.newPage();
   await loginWorld(page);
+  const worldTrip = await page.evaluate(async () => {
+    const payload = await fetch("/api/trips", { cache: "no-store" }).then((response) => response.json());
+    return payload.trips?.[0] ?? null;
+  });
+  const worldRoute = computedNeighbors(worldTrip?.route ?? []);
+  const focusGermany = worldRoute.routeNames.includes("Germany");
+  const focusStop = worldTrip?.stops?.[0];
+  const focus = focusGermany
+    ? { lon: 9.6126, lat: 51.0408, name: "Germany" }
+    : focusStop
+      ? { lon: focusStop.lon, lat: focusStop.lat, name: worldRoute.routeNames[0] || focusStop.country }
+      : null;
+  if (!focus) {
+    console.error("desktop world: the trip has no stop to face");
+    failed = true;
+    await context.close();
+    return;
+  }
   for (let step = 0; step < 16; step += 1) {
-    const view = await page.evaluate(() => {
+    const view = await page.evaluate((target) => {
       const canvas = document.querySelector("canvas");
       const stage = document.querySelector(".globe-stage").getBoundingClientRect();
-      const point = canvas.globeSurface.project(9.6126, 51.0408);
+      const point = canvas.globeSurface.project(target.lon, target.lat);
       return {
         point,
         cx: Number(canvas.dataset.globeCx),
@@ -848,7 +878,7 @@ async function checkDesktopWorldLabels() {
         stageLeft: stage.left,
         stageTop: stage.top,
       };
-    });
+    }, focus);
     if (view.point) {
       const dx = view.point.x - view.stageLeft - view.cx;
       const dy = view.point.y - view.stageTop - view.cy;
@@ -868,16 +898,16 @@ async function checkDesktopWorldLabels() {
     }
   }
   await page.waitForTimeout(300);
-  // The farthest world view already hid Germany before the limb change, because
-  // the name overlapped the clustered flags. One zoom step in is where Germany
-  // used to appear, and border hiding must not delay that.
+  // The farthest world view can hide a route-country name behind clustered flags.
+  // One zoom step in is where that name used to appear, and border hiding must
+  // not delay it. When Germany is a route country, that name is the one checked.
   for (let step = 0; step < 6; step += 1) {
     const span = await page.evaluate(() => Number(document.querySelector("canvas").dataset.viewSpanKm || "0"));
-    const germany = await page.evaluate(() => {
-      const label = document.querySelector('.country-label[data-country="Germany"]');
+    const shown = await page.evaluate((countryName) => {
+      const label = document.querySelector(`.country-label[data-country="${countryName}"]`);
       return label ? Number(getComputedStyle(label).opacity) : 0;
-    });
-    if (germany >= 0.4 || span < 4800) break;
+    }, focus.name);
+    if (shown >= 0.4 || span < 4800) break;
     const box = await page.locator("canvas").boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.wheel(0, -180);
@@ -890,8 +920,8 @@ async function checkDesktopWorldLabels() {
   );
   const span = await page.evaluate(() => Number(document.querySelector("canvas").dataset.viewSpanKm || "0"));
   console.log(`desktop world: span ${span.toFixed(1)} km, visible country labels ${labels.map((label) => label.text).join(", ") || "none"}`);
-  if (!labels.some((label) => label.name === "Germany")) {
-    console.error("desktop world: Germany was missing while Europe faced the camera");
+  if (!labels.some((label) => label.name === focus.name)) {
+    console.error(`desktop world: ${focus.name} was missing while the trip region faced the camera`);
     failed = true;
   }
   const czech = labels.find((label) => label.name === "Czech Republic");
@@ -1006,12 +1036,18 @@ await checkWorldLimbLabels();
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
   const page = await context.newPage();
   await login(page);
+  await revealCountryLabels(page);
   const names = await page.evaluate(() =>
     [...document.querySelectorAll(".country-label")].map((node) => node.getAttribute("data-country")),
   );
   await context.close();
   const haloCountry = names.includes("Slovakia") ? "Slovakia" : names[0];
-  if (haloCountry) await checkCountryMidSatellite(haloCountry);
+  if (!haloCountry) {
+    console.error("desktop: no country label was available for the satellite halo check");
+    failed = true;
+  } else {
+    await checkCountryMidSatellite(haloCountry);
+  }
 }
 
 await browser.close();

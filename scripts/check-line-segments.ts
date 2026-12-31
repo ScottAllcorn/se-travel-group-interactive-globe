@@ -41,7 +41,7 @@ function assertLimit(name: string, lines: LonLat[][], limitKm: number) {
   }
 }
 
-const detail = readJson<DetailTile>("../data/danube-region-10m.json");
+const detail = readJson<DetailTile>("../data/central-europe-10m.json");
 const rivers50 = readJson<RiverCollection>("../data/rivers-50m.json");
 const rivers110 = readJson<RiverCollection>("../data/rivers-110m.json");
 const countries50 = readJson<CountryCollection>("../data/countries-50m.geojson");

@@ -268,7 +268,7 @@ if ((await hint.textContent()) !== "Use Satellite View For Imagery") {
 }
 const flag = page.locator(".flag-pin-button").first();
 const flagBox = await flag.boundingBox();
-if (!flagBox) fail("Budapest flag was not on screen");
+if (!flagBox) fail("The first flag was not on screen");
 else {
   const beforeFlagZoom = await page.evaluate(() => document.querySelector("canvas").globeSurface.distance());
   await page.mouse.move(flagBox.x + flagBox.width / 2, flagBox.y + flagBox.height / 2);
@@ -276,12 +276,17 @@ else {
   await page.waitForTimeout(220);
   const afterFlagZoom = await page.evaluate(() => document.querySelector("canvas").globeSurface.distance());
   console.log(`flag wheel distance ${beforeFlagZoom.toFixed(3)} -> ${afterFlagZoom.toFixed(3)}`);
-  if (!(afterFlagZoom < beforeFlagZoom - 0.001)) fail("wheel over the Budapest flag did not zoom the globe");
+  if (!(afterFlagZoom < beforeFlagZoom - 0.001)) fail("wheel over the first flag did not zoom the globe");
   await page.getByRole("button", { name: "Reset View" }).click();
   await flyToTrip(page);
 }
 
-const budapest = { lon: 19.049199, lat: 47.490694 };
+const startStop = await page.evaluate(async () => {
+  const payload = await fetch("/api/trips", { cache: "no-store" }).then((response) => response.json());
+  return payload.trips?.[0]?.stops?.[0] ?? null;
+});
+if (!startStop) fail("The trip has no stops");
+const budapest = startStop ?? { lon: 0, lat: 0 };
 let appeared = false;
 for (let step = 0; step < 60; step += 1) {
   const state = await page.evaluate((stop) => {
@@ -306,14 +311,14 @@ for (let step = 0; step < 60; step += 1) {
   }
   const target = state.point;
   if (!target) {
-    fail("Budapest left the view before satellite fade");
+    fail("The first stop left the view before satellite fade");
     break;
   }
   await page.mouse.move(target.x, target.y);
   await page.mouse.wheel(0, -100);
   await page.waitForTimeout(180);
 }
-if (!appeared) fail("normal wheel zoom toward Budapest did not fade imagery in");
+if (!appeared) fail("normal wheel zoom toward the first stop did not fade imagery in");
 if (await hint.isVisible().catch(() => false)) fail("satellite hint should dismiss after the first fade");
 await page.waitForTimeout(1200);
 const loaded = await page.evaluate(() => Number(document.querySelector("canvas").dataset.satelliteTiles || "0"));

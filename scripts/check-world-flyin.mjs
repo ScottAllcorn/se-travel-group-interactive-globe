@@ -60,7 +60,6 @@ for (const viewport of [
       lod: canvas.dataset.lineLod || "",
       cta: cta?.textContent || "",
       hint: Boolean(hint),
-      budapest: canvas.globeSurface.project(19.049199, 47.490694),
     };
   });
   console.log(
@@ -99,13 +98,19 @@ for (const viewport of [
     await page.waitForTimeout(80);
   }
   await flyToTrip(page);
+  const tripStops = await page.evaluate(async () => {
+    const payload = await fetch("/api/trips", { cache: "no-store" }).then((response) => response.json());
+    return payload.trips?.[0]?.stops ?? [];
+  });
+  const startStop = tripStops[0];
+  if (!startStop) fail(`${viewport.name}: the trip has no stops`);
   const flyMs = Date.now() - flyStarted;
   console.log(`${viewport.name} route index: max cells ${maxCells}, overflow ${sawOverflow}`);
   if (sawOverflow) fail(`${viewport.name}: fly-in overflowed the route collision index`);
   if (maxCells > 8192) fail(`${viewport.name}: fly-in route index grew to ${maxCells} cells`);
-  const framed = await page.evaluate(() => {
+  const framed = await page.evaluate((stop) => {
     const canvas = document.querySelector("canvas");
-    const point = canvas.globeSurface.project(19.049199, 47.490694);
+    const point = stop ? canvas.globeSurface.project(stop.lon, stop.lat) : null;
     const rect = canvas.getBoundingClientRect();
     return {
       mode: document.querySelector("[data-view-mode]")?.getAttribute("data-view-mode"),
@@ -113,7 +118,7 @@ for (const viewport of [
       span: Number(canvas.dataset.viewSpanKm || "0"),
       cta: Boolean(document.querySelector(".vacation-cta")),
       hint: document.querySelector(".satellite-hint")?.textContent || "",
-      budapestOnScreen: Boolean(
+      startOnScreen: Boolean(
         point &&
           point.x >= rect.left &&
           point.x <= rect.right &&
@@ -122,7 +127,7 @@ for (const viewport of [
       ),
       flags: document.querySelectorAll(".flag-pin-button").length,
     };
-  });
+  }, startStop);
   console.log(
     `${viewport.name} fly-in: ${flyMs} ms, distance ${framed.distance.toFixed(3)}, span ${framed.span.toFixed(1)} km, flags ${framed.flags}`,
   );
@@ -132,12 +137,12 @@ for (const viewport of [
   if (!(framed.span > 400 && framed.span < spanMax)) {
     fail(`${viewport.name}: trip framing span was ${framed.span.toFixed(1)} km`);
   }
-  if (!framed.budapestOnScreen) fail(`${viewport.name}: Budapest was not on screen after fly-in`);
+  if (!framed.startOnScreen) fail(`${viewport.name}: the first stop was not on screen after fly-in`);
   if (framed.cta) fail(`${viewport.name}: vacation button stayed visible after fly-in`);
   if (framed.hint !== "Use Satellite View For Imagery") {
     fail(`${viewport.name}: satellite hint missing after fly-in`);
   }
-  if (framed.flags < 7) fail(`${viewport.name}: expected flags after fly-in, saw ${framed.flags}`);
+  if (framed.flags < tripStops.length) fail(`${viewport.name}: expected ${tripStops.length} flags after fly-in, saw ${framed.flags}`);
 
   await page.getByRole("button", { name: "Reset View" }).click();
   await page.waitForFunction(
@@ -185,13 +190,17 @@ for (const viewport of [
   await page.selectOption(".preview-customer select", "00000000-0000-4000-8000-000000000001");
   await page.getByRole("button", { name: "Take Me On Vacation" }).waitFor({ timeout: 8000 });
   await flyToTrip(page);
-  const preview = await page.evaluate(() => {
+  const previewStop = await page.evaluate(async () => {
+    const payload = await fetch("/api/trips", { cache: "no-store" }).then((response) => response.json());
+    return payload.trips?.[0]?.stops?.[0] ?? null;
+  });
+  const preview = await page.evaluate((stop) => {
     const canvas = document.querySelector("canvas");
-    const point = canvas.globeSurface.project(19.049199, 47.490694);
+    const point = stop ? canvas.globeSurface.project(stop.lon, stop.lat) : null;
     const rect = canvas.getBoundingClientRect();
     return {
       mode: document.querySelector("[data-view-mode]")?.getAttribute("data-view-mode"),
-      budapestOnScreen: Boolean(
+      startOnScreen: Boolean(
         point &&
           point.x >= rect.left &&
           point.x <= rect.right &&
@@ -200,10 +209,10 @@ for (const viewport of [
       ),
       overflow: canvas.dataset.routeOverflow || "0",
     };
-  });
-  console.log(`admin preview fly-in: mode ${preview.mode}, Budapest ${preview.budapestOnScreen}`);
+  }, previewStop);
+  console.log(`admin preview fly-in: mode ${preview.mode}, first stop ${preview.startOnScreen}`);
   if (preview.mode !== "trip") fail(`admin preview fly-in ended in ${preview.mode}`);
-  if (!preview.budapestOnScreen) fail("admin preview fly-in did not reach Budapest");
+  if (!preview.startOnScreen) fail("admin preview fly-in did not reach the first stop");
   if (preview.overflow === "1") fail("admin preview fly-in overflowed the route collision index");
   if (errors.length > 0) fail(`admin preview: ${errors.join(" | ")}`);
   await context.close();

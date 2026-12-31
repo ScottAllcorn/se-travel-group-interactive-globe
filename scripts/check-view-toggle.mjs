@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
 import { flyToTrip } from "./fly-to-trip.mjs";
+import { firstTripStop, projectTripStop } from "./trip-stop.mjs";
 
 const baseUrl = process.env.GLOBE_BASE_URL || "http://127.0.0.1:8787";
 
@@ -166,9 +167,8 @@ for (const viewport of [
   if (reset.label !== "Satellite View") fail(`${viewport.name}: Reset View button was ${reset.label}`);
 
   await flyToTrip(page);
-  const budapest = await page.evaluate(() =>
-    document.querySelector("canvas").globeSurface.project(19.049199, 47.490694),
-  );
+  const startStop = await firstTripStop(page);
+  const budapest = await projectTripStop(page, startStop);
   for (let step = 0; step < 16; step += 1) {
     const span = await page.evaluate(() => Number(document.querySelector("canvas").dataset.viewSpanKm || "0"));
     if (span >= 1800 && span <= 5200) break;
@@ -184,9 +184,7 @@ for (const viewport of [
   tileReport.push({ viewport: viewport.name, view: "mid", tiles: midSat.tiles, span: midSat.span });
   if (!(midSat.opacity > 0.8)) fail(`${viewport.name}: mid zoom toggle did not show satellite`);
 
-  const closePoint = await page.evaluate(() =>
-    document.querySelector("canvas").globeSurface.project(19.049199, 47.490694),
-  );
+  const closePoint = await projectTripStop(page, startStop);
   for (let step = 0; step < 28; step += 1) {
     const span = await page.evaluate(() => Number(document.querySelector("canvas").dataset.viewSpanKm || "0"));
     if (span < 160) break;

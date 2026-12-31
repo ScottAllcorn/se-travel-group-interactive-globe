@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
 import { flyToTrip } from "./fly-to-trip.mjs";
+import { firstTripStop, projectTripStop } from "./trip-stop.mjs";
 import { artifactPath } from "./artifact-path.mjs";
 
 const baseUrl = process.env.GLOBE_BASE_URL || "http://127.0.0.1:8787";
@@ -51,7 +52,7 @@ for (const viewport of [
   await flyToTrip(page);
   await page.waitForTimeout(500);
 
-  const budapest = await page.evaluate(() => document.querySelector("canvas").globeSurface.project(19.049199, 47.490694));
+  const budapest = await projectTripStop(page, await firstTripStop(page));
   if (budapest) {
     for (let step = 0; step < 12; step += 1) {
       const distance = await page.evaluate(() => document.querySelector("canvas").globeSurface.distance());

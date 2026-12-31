@@ -5,8 +5,8 @@ export const GEO_VERSIONS: Record<string, string> = {
   "/geo/countries-50m.geojson": "fb05dfb0bc0312dc",
   "/geo/rivers-50m.json": "32290f79b2f612f4",
   "/geo/countries-10m.json": "25110e2eb9455688",
-  "/geo/danube-region-10m.json": "6c31e0c7bfd98994",
-  "/geo/detail-tiles.json": "7c43990de125caee",
+  "/geo/central-europe-10m.json": "6c31e0c7bfd98994",
+  "/geo/detail-tiles.json": "22812b1771f21357",
   "/geo/country-label-overrides.json": "210e6d33221375e1"
 };
 

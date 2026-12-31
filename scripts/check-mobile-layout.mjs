@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { chromium } from "playwright";
 import { flyToTrip } from "./fly-to-trip.mjs";
+import { tripStops } from "./trip-stop.mjs";
 
 const baseUrl = process.env.GLOBE_BASE_URL || "http://127.0.0.1:8787";
 const artifactDir = process.env.GLOBE_MOBILE_ARTIFACTS || "/opt/cursor/artifacts/phone";
@@ -19,11 +20,6 @@ const viewports = [
   { name: "414", width: 414, height: 896 },
   { name: "430", width: 430, height: 932 },
   { name: "360", width: 360, height: 800 },
-];
-
-const closePairs = [
-  ["Wachau Valley", "Krems"],
-  ["Danube Bend", "Budapest"],
 ];
 
 let failed = false;
@@ -161,6 +157,16 @@ for (const viewport of viewports) {
 
   await flyToTrip(page);
   await page.waitForTimeout(700);
+  const stops = await tripStops(page);
+  const closePairs = [];
+  for (let index = 0; index < stops.length - 1; index += 1) {
+    const left = stops[index];
+    const right = stops[index + 1];
+    const gap = Math.hypot((left.lon - right.lon) * 70, (left.lat - right.lat) * 111);
+    if (gap < 40) closePairs.push([left.name, right.name]);
+  }
+  const tapStop = stops[Math.min(2, Math.max(0, stops.length - 1))];
+  const tapName = tapStop?.name || "";
 
   const trip = await page.evaluate(() => {
     const labels = [...document.querySelectorAll(".country-label")]
@@ -312,24 +318,24 @@ for (const viewport of viewports) {
     }
   }
 
-  const vienna = await flagCloth(page, "Vienna");
-  check(Boolean(vienna), `${viewport.name}: Vienna flag is tappable`);
+  const vienna = await flagCloth(page, tapName);
+  check(Boolean(vienna), `${viewport.name}: ${tapName} flag is tappable`);
   if (vienna) {
     await page.touchscreen.tap(vienna.x, vienna.y);
     await page.waitForTimeout(200);
     const title = await page.locator("#stop-sheet-title").innerText().catch(() => "");
-    check(title.includes("Vienna"), `${viewport.name}: Vienna tap opened stop info`);
-    const stopVisible = await page.evaluate(() => {
+    check(title.includes(tapName), `${viewport.name}: ${tapName} tap opened stop info`);
+    const stopVisible = await page.evaluate((stopName) => {
       const flag = [...document.querySelectorAll(".flag-pin-button")].find((node) =>
-        (node.getAttribute("aria-label") || "").startsWith("Vienna"),
+        (node.getAttribute("aria-label") || "").startsWith(stopName),
       );
       const cloth = flag?.querySelector(".flag-cloth")?.getBoundingClientRect();
       const name = flag?.querySelector(".flag-name")?.getBoundingClientRect();
       const sheetBox = document.querySelector(".stop-sheet")?.getBoundingClientRect();
       if (!cloth || !name || !sheetBox) return false;
       return cloth.bottom <= sheetBox.top - 2 && name.bottom <= sheetBox.top - 2 && name.top >= 0;
-    });
-    check(stopVisible, `${viewport.name}: tapped Vienna flag and name stay above the stop sheet`);
+    }, tapName);
+    check(stopVisible, `${viewport.name}: tapped ${tapName} flag and name stay above the stop sheet`);
     if (await page.locator(".stop-sheet-close").isVisible().catch(() => false)) {
       await page.locator(".stop-sheet-close").click();
       await page.waitForTimeout(150);
@@ -355,10 +361,10 @@ for (const viewport of viewports) {
   check(sheet.text.includes("Itinerary and shore excursions"), `${viewport.name}: info sheet has the disclaimer`);
   check(sheet.text.includes("OpenStreetMap"), `${viewport.name}: info sheet has map credits`);
   check(sheet.text.includes("Sample Data"), `${viewport.name}: info sheet keeps a tiny sample-data marker`);
-  check(sheet.names.includes("Vienna"), `${viewport.name}: tapped Vienna name stays visible with the info sheet`);
-  const visibleAboveSheet = await page.evaluate(() => {
+  check(sheet.names.includes(tapName), `${viewport.name}: tapped ${tapName} name stays visible with the info sheet`);
+  const visibleAboveSheet = await page.evaluate((stopName) => {
     const flag = [...document.querySelectorAll(".flag-pin-button")].find((node) =>
-      (node.getAttribute("aria-label") || "").startsWith("Vienna"),
+      (node.getAttribute("aria-label") || "").startsWith(stopName),
     );
     const cloth = flag?.querySelector(".flag-cloth")?.getBoundingClientRect();
     const name = flag?.querySelector(".flag-name")?.getBoundingClientRect();
@@ -375,8 +381,8 @@ for (const viewport of viewports) {
       ok: clear,
       reason: `cloth ${cloth.top.toFixed(1)}-${cloth.bottom.toFixed(1)}, name ${name.top.toFixed(1)}-${name.bottom.toFixed(1)}, sheet ${sheetBox.top.toFixed(1)}`,
     };
-  });
-  check(visibleAboveSheet.ok, `${viewport.name}: tapped Vienna flag and name stay above the info sheet (${visibleAboveSheet.reason})`);
+  }, tapName);
+  check(visibleAboveSheet.ok, `${viewport.name}: tapped ${tapName} flag and name stay above the info sheet (${visibleAboveSheet.reason})`);
   check(inside(sheet.box, sheet.width, sheet.height, 1), `${viewport.name}: info sheet is fully on screen`);
   if (viewport.name === "390") {
     await page.screenshot({ path: `${artifactDir}/390-map-info-flag.png` });
@@ -409,7 +415,7 @@ for (const viewport of viewports) {
     await page.screenshot({ path: `${artifactDir}/390-satellite-default.png` });
   }
 
-  const viennaSat = await flagCloth(page, "Vienna");
+  const viennaSat = await flagCloth(page, tapName);
   if (viennaSat) {
     await page.touchscreen.tap(viennaSat.x, viennaSat.y);
     await page.waitForTimeout(200);
