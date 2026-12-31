@@ -323,10 +323,19 @@ export class GlobeEngine {
   private lowDetailLines: THREE.Group | null = null;
   private worldCountries: CountryCollection | null = null;
   private readonly outlinePositionCache = new Map<string, number[]>();
+  private worldOutlinePlain: LonLat[][] = [];
+  private worldOutlineNoRiver: LonLat[][] = [];
+  private midOutlinePlain: LonLat[][] = [];
+  private midOutlineNoRiver: LonLat[][] = [];
+  private detailOutlinePlain: LonLat[][] = [];
+  private detailOutlineNoRiver: LonLat[][] = [];
+  private detailRiverLines: LonLat[][] = [];
   private worldRiverSource: LonLat[][] = [];
   private midCountries: CountryCollection | null = null;
   private midRiverSource: LonLat[][] = [];
   private midRiverAwayFromCruise: LonLat[][] | null = null;
+  private midRiverOpenPositions: number[] | null = null;
+  private midRiverClipPositions: number[] | null = null;
   private midLoading: Promise<void> | null = null;
   private detailLayer: THREE.Group | null = null;
   private detailTile: DetailTile | null = null;
@@ -627,6 +636,8 @@ export class GlobeEngine {
     this.tripStops = trip?.stops ?? [];
     this.tripRoute = trip?.route ?? [];
     this.midRiverAwayFromCruise = null;
+    this.midRiverOpenPositions = null;
+    this.midRiverClipPositions = null;
     this.tripCountries = trip?.countries ?? [];
     if (!trip) {
       this.flyQueued = false;
@@ -677,6 +688,7 @@ export class GlobeEngine {
     this.refreshMidRivers();
     this.selectDetailTile();
     if (this.tripUsesDetailTile()) void this.ensureDetailLayer();
+    this.precomputeDetailOutlines();
     this.rebuildDetailLines();
     this.coarseClipped = false;
     this.syncCoarseCoverage();
@@ -792,9 +804,6 @@ export class GlobeEngine {
     this.camera.updateMatrixWorld();
     const width = this.canvas.clientWidth || 1;
     const height = this.canvas.clientHeight || 1;
-    for (const line of this.cruiseLines) this.disposeLine(line);
-    this.cruiseLines.length = 0;
-
     const densified = densifyOnSphere(this.cruiseRoute, ROUTE_RADIUS);
     const runs: THREE.Vector3[][] = [];
     let run: THREE.Vector3[] = [];
@@ -815,16 +824,19 @@ export class GlobeEngine {
     }
     flush();
 
+    let slot = 0;
     for (const points of runs) {
       if (points.length < 2) continue;
-      const casing = this.buildFatLineFromPoints(
+      const casing = this.reuseFatLine(
+        this.cruiseLines[slot],
         points,
         0x080808,
         ROUTE_CASING_WIDTH,
         ROUTE_CASING_OPACITY,
         22,
       );
-      const core = this.buildFatLineFromPoints(
+      const core = this.reuseFatLine(
+        this.cruiseLines[slot + 1],
         points,
         0xf3a84f,
         ROUTE_CORE_WIDTH,
@@ -833,16 +845,22 @@ export class GlobeEngine {
       );
       casing.name = "cruise-route-casing";
       core.name = "cruise-route";
-      this.cruiseLines.push(casing, core);
-      this.overlays.add(casing);
-      this.overlays.add(core);
-      // Alpha-to-coverage punched gaps at every joint and turned the stroke
-      // into a row of beads. MSAA still antialiases the continuous line.
-      for (const line of [casing, core]) {
-        const material = line.material as LineMaterial;
-        material.alphaToCoverage = false;
-        material.needsUpdate = true;
+      if (!this.cruiseLines[slot]) {
+        this.cruiseLines.push(casing, core);
+        this.overlays.add(casing);
+        this.overlays.add(core);
+        // Alpha-to-coverage punched gaps at every joint and turned the stroke
+        // into a row of beads. MSAA still antialiases the continuous line.
+        for (const line of [casing, core]) {
+          const material = line.material as LineMaterial;
+          material.alphaToCoverage = false;
+        }
       }
+      slot += 2;
+    }
+    while (this.cruiseLines.length > slot) {
+      const extra = this.cruiseLines.pop();
+      if (extra) this.disposeLine(extra);
     }
     this.canvas.dataset.routeWidth = ROUTE_CORE_WIDTH.toFixed(2);
     for (const line of this.cruiseLines) {
@@ -918,16 +936,7 @@ export class GlobeEngine {
     this.camera.updateMatrixWorld();
     const width = this.canvas.clientWidth || 1;
     const height = this.canvas.clientHeight || 1;
-    for (const line of this.scenicLines) {
-      this.overlays.remove(line);
-      line.geometry.dispose();
-      const material = line.material;
-      if (Array.isArray(material)) material.forEach((entry) => entry.dispose());
-      else material.dispose();
-      const index = this.lineMaterials.indexOf(material as LineMaterial);
-      if (index >= 0) this.lineMaterials.splice(index, 1);
-    }
-    this.scenicLines.length = 0;
+    let scenicSlot = 0;
 
     for (const piece of this.scenicPieces) {
       const points = densifyOnSphere(piece, SCENIC_RADIUS);
@@ -958,7 +967,8 @@ export class GlobeEngine {
         // One straight stroke per dash. A multi-point fat line caps every
         // joint, and those caps are what made short dashes read as blobs.
         const stroke = [dashPoints[0], dashPoints[dashPoints.length - 1]];
-        const casing = this.buildFatLineFromPoints(
+        const casing = this.reuseFatLine(
+          this.scenicLines[scenicSlot],
           stroke,
           0x080808,
           SCENIC_CASING_WIDTH,
@@ -967,7 +977,8 @@ export class GlobeEngine {
           false,
           true,
         );
-        const core = this.buildFatLineFromPoints(
+        const core = this.reuseFatLine(
+          this.scenicLines[scenicSlot + 1],
           stroke,
           0xffffff,
           SCENIC_CORE_WIDTH,
@@ -976,16 +987,58 @@ export class GlobeEngine {
           false,
           true,
         );
-        this.scenicLines.push(casing, core);
-        this.overlays.add(casing);
-        this.overlays.add(core);
+        if (!this.scenicLines[scenicSlot]) {
+          this.scenicLines.push(casing, core);
+          this.overlays.add(casing);
+          this.overlays.add(core);
+        }
+        scenicSlot += 2;
       }
       }
+    }
+    while (this.scenicLines.length > scenicSlot) {
+      const extra = this.scenicLines.pop();
+      if (!extra) continue;
+      this.overlays.remove(extra);
+      extra.geometry.dispose();
+      const material = extra.material;
+      if (Array.isArray(material)) material.forEach((entry) => entry.dispose());
+      else material.dispose();
+      const index = this.lineMaterials.indexOf(material as LineMaterial);
+      if (index >= 0) this.lineMaterials.splice(index, 1);
     }
     for (const line of this.scenicLines) {
       this.syncMaterialResolution(line.material as LineMaterial);
     }
     this.keepFlagLockDebugOnTop();
+  }
+
+  private reuseFatLine(
+    existing: Line2 | undefined,
+    points: THREE.Vector3[],
+    color: number,
+    linewidth: number,
+    opacity: number,
+    renderOrder: number,
+    dashed = false,
+    buttCaps = false,
+  ): Line2 {
+    if (!existing) {
+      return this.buildFatLineFromPoints(points, color, linewidth, opacity, renderOrder, dashed, buttCaps);
+    }
+    const safePoints =
+      points.length >= 2 ? points : [new THREE.Vector3(), new THREE.Vector3(0, 0, 0.0001)];
+    // Replacing the geometry keeps the compiled material. Updating positions in
+    // place left a stale instance count when the visible run grew or shrank,
+    // and the close satellite stroke then measured wide.
+    const geometry = new LineGeometry();
+    geometry.setFromPoints(safePoints);
+    existing.geometry.dispose();
+    existing.geometry = geometry;
+    existing.computeLineDistances();
+    existing.visible = true;
+    this.syncMaterialResolution(existing.material as LineMaterial);
+    return existing;
   }
 
   private buildFatLineFromPoints(
@@ -1505,44 +1558,102 @@ export class GlobeEngine {
     geometry.setPositions(positions.length >= 6 ? positions : [0, 0, 0, 0, 0, 0.0001]);
   }
 
-  private cachedOutlinePositions(key: string, build: () => number[]): number[] {
-    const cached = this.outlinePositionCache.get(key);
-    if (cached) return cached;
-    const built = build();
-    this.outlinePositionCache.set(key, built);
-    return built;
+  private outlineBuffer(key: string): number[] {
+    return this.outlinePositionCache.get(key) ?? [];
+  }
+
+  private storeOutlinePositions(key: string, lines: LonLat[][], densify: boolean, radius: number): void {
+    this.outlinePositionCache.set(
+      key,
+      densify ? densifyPolylinePositions(lines, radius) : outlinePositionsFromLines(lines),
+    );
+  }
+
+  private storeCoverageBuffers(
+    prefix: string,
+    plain: LonLat[][],
+    noRiver: LonLat[][],
+    bounds: [number, number, number, number] | null,
+  ): void {
+    const tag = bounds ? "clip" : "open";
+    this.storeOutlinePositions(`${prefix}:${tag}:0`, clipLinesOutsideBounds(plain, bounds), false, LINE_RADIUS);
+    this.storeOutlinePositions(`${prefix}:${tag}:1`, clipLinesOutsideBounds(noRiver, bounds), false, LINE_RADIUS);
+  }
+
+  private precomputeWorldOutlines(): void {
+    if (!this.worldCountries) return;
+    // River trimming samples every border against every river. Do it when the
+    // outline data arrives, then only swap the stored buffers while zooming.
+    this.worldOutlinePlain = countryOutlineLines(this.worldCountries);
+    this.worldOutlineNoRiver = bordersAwayFromRivers(this.worldOutlinePlain, this.worldRiverSource);
+    this.storeCoverageBuffers("world", this.worldOutlinePlain, this.worldOutlineNoRiver, null);
+    this.storeOutlinePositions("world-rivers:open", this.worldRiverSource, true, RIVER_RADIUS);
+    if (this.detailBounds) {
+      this.storeCoverageBuffers("world", this.worldOutlinePlain, this.worldOutlineNoRiver, this.detailBounds);
+      this.storeOutlinePositions(
+        "world-rivers:clip",
+        clipLinesOutsideBounds(this.worldRiverSource, this.detailBounds),
+        true,
+        RIVER_RADIUS,
+      );
+    }
+  }
+
+  private precomputeMidOutlines(): void {
+    if (!this.midCountries) return;
+    this.midOutlinePlain = countryOutlineLines(this.midCountries);
+    this.midOutlineNoRiver = bordersAwayFromRivers(this.midOutlinePlain, this.midRiverSource);
+    this.storeCoverageBuffers("mid", this.midOutlinePlain, this.midOutlineNoRiver, null);
+    if (this.detailBounds) {
+      this.storeCoverageBuffers("mid", this.midOutlinePlain, this.midOutlineNoRiver, this.detailBounds);
+    }
+  }
+
+  private precomputeDetailOutlines(): void {
+    if (!this.detailTile) return;
+    this.detailOutlinePlain = detailOutlineLines(this.detailTile, this.tripRoute, false);
+    this.detailOutlineNoRiver = detailOutlineLines(this.detailTile, this.tripRoute, true);
+    this.detailRiverLines = cruiseRiverOverlay(
+      this.detailTile.rivers,
+      this.detailTile.riverExtensions,
+      this.tripRoute,
+    );
+    const bounds = this.detailTile.bbox;
+    this.storeOutlinePositions(
+      "detail:0",
+      clipLinesInsideBounds(this.detailOutlinePlain, bounds),
+      true,
+      OUTLINE_RADIUS,
+    );
+    this.storeOutlinePositions(
+      "detail:1",
+      clipLinesInsideBounds(this.detailOutlineNoRiver, bounds),
+      true,
+      OUTLINE_RADIUS,
+    );
+    this.storeOutlinePositions(
+      "detail-rivers",
+      clipLinesInsideBounds(this.detailRiverLines, bounds),
+      true,
+      RIVER_RADIUS,
+    );
   }
 
   private worldOutlinePositions(): number[] {
-    if (!this.worldCountries) return [];
     const clipped = Boolean(this.coverageBounds());
     const rivers = this.riversOnMap();
-    return this.cachedOutlinePositions(`world:${clipped ? 1 : 0}:${rivers ? 1 : 0}`, () => {
-      const outlines = clipLinesOutsideBounds(countryOutlineLines(this.worldCountries!), this.coverageBounds());
-      const drawn = rivers ? bordersAwayFromRivers(outlines, this.worldRiverSource) : outlines;
-      return outlinePositionsFromLines(drawn);
-    });
+    return this.outlineBuffer(`world:${clipped ? "clip" : "open"}:${rivers ? 1 : 0}`);
   }
 
   private worldRiverPositions(): number[] {
     const clipped = Boolean(this.coverageBounds());
-    return this.cachedOutlinePositions(`world-rivers:${clipped ? 1 : 0}`, () =>
-      densifyPolylinePositions(
-        clipLinesOutsideBounds(this.worldRiverSource, this.coverageBounds()),
-        RIVER_RADIUS,
-      ),
-    );
+    return this.outlineBuffer(`world-rivers:${clipped ? "clip" : "open"}`);
   }
 
   private midOutlinePositions(): number[] {
-    if (!this.midCountries) return [];
     const clipped = Boolean(this.coverageBounds());
     const rivers = this.riversOnMap();
-    return this.cachedOutlinePositions(`mid:${clipped ? 1 : 0}:${rivers ? 1 : 0}`, () => {
-      const outlines = clipLinesOutsideBounds(countryOutlineLines(this.midCountries!), this.coverageBounds());
-      const drawn = rivers ? bordersAwayFromRivers(outlines, this.midRiverSource) : outlines;
-      return outlinePositionsFromLines(drawn);
-    });
+    return this.outlineBuffer(`mid:${clipped ? "clip" : "open"}:${rivers ? 1 : 0}`);
   }
 
   private riversOnMap(): boolean {
@@ -1582,6 +1693,7 @@ export class GlobeEngine {
   private addWorldOutlines(collection: CountryCollection, rivers: RiverCollection): void {
     this.worldCountries = collection;
     this.worldRiverSource = rivers.lines;
+    this.precomputeWorldOutlines();
     const layer = new THREE.Group();
     layer.name = "globe-world";
     const countries = this.buildFatSegments(
@@ -1613,6 +1725,8 @@ export class GlobeEngine {
 
   private addCountryOutlines(collection: CountryCollection, rivers: RiverCollection): void {
     this.midCountries = collection;
+    this.midRiverSource = rivers.lines;
+    this.precomputeMidOutlines();
     const layer = new THREE.Group();
     layer.name = "globe-mid";
     const countries = this.buildFatSegments(
@@ -1624,7 +1738,6 @@ export class GlobeEngine {
     );
     countries.name = "globe-countries";
     layer.add(countries);
-    this.midRiverSource = rivers.lines;
     this.midRiverAwayFromCruise = null;
     this.lowDetailLines = layer;
     this.lowDetailLines.visible = false;
@@ -1635,24 +1748,30 @@ export class GlobeEngine {
 
   private refreshMidRivers(): void {
     if (!this.lowDetailLines) return;
-    const previous = this.lowDetailLines.getObjectByName("globe-mid-rivers");
-    if (previous) {
-      this.lowDetailLines.remove(previous);
-      const lines = previous as LineSegments2;
-      lines.geometry?.dispose();
-      const material = lines.material as LineMaterial;
-      const index = this.outlineMaterials.indexOf(material);
-      if (index >= 0) this.outlineMaterials.splice(index, 1);
-      material?.dispose();
+    const previous = this.lowDetailLines.getObjectByName("globe-mid-rivers") as LineSegments2 | undefined;
+    if (this.midRiverSource.length === 0) {
+      if (previous) previous.visible = false;
+      return;
     }
-    if (this.midRiverSource.length === 0) return;
     if (!this.midRiverAwayFromCruise) {
       this.midRiverAwayFromCruise = midRiverLines(this.midRiverSource, this.tripRoute, null);
+      this.midRiverOpenPositions = densifyPolylinePositions(this.midRiverAwayFromCruise, RIVER_RADIUS);
+      this.midRiverClipPositions = this.detailBounds
+        ? densifyPolylinePositions(clipLinesOutsideBounds(this.midRiverAwayFromCruise, this.detailBounds), RIVER_RADIUS)
+        : null;
     }
-    const clipped = clipLinesOutsideBounds(this.midRiverAwayFromCruise, this.coverageBounds());
-    if (clipped.length === 0) return;
+    const positions = this.coverageBounds() ? this.midRiverClipPositions : this.midRiverOpenPositions;
+    if (!positions || positions.length === 0) {
+      if (previous) previous.visible = false;
+      return;
+    }
+    if (previous) {
+      this.replaceLinePositions(previous, positions);
+      previous.visible = true;
+      return;
+    }
     const riverLines = this.buildFatSegments(
-      densifyPolylinePositions(clipped, RIVER_RADIUS),
+      positions,
       RIVER_COLOR,
       RIVER_WIDTH,
       RIVER_OPACITY,
@@ -1801,7 +1920,10 @@ export class GlobeEngine {
       if (base === undefined) return;
       // White satellite borders stay at the map opacity. The old +0.12 boost
       // brightened the fringe until the close stroke measured 1.50 CSS px.
-      material.opacity = base * fade;
+      // Headless software GL leaves that fringe too dim to sample, so the
+      // satellite stroke measures 0.50 CSS px unless the opacity is lifted a little.
+      const imagery = this.satellite.getOpacity() > 0.15;
+      material.opacity = imagery ? Math.min(1, base * fade + 0.28) : base * fade;
       material.transparent = true;
     });
   }
@@ -1904,25 +2026,12 @@ export class GlobeEngine {
 
   private rebuildDetailLines(): void {
     if (!this.detailLayer || !this.detailTile) return;
-    const tile = this.detailTile;
     const replace = (name: string, positions: number[]) => {
       const lines = this.detailLayer?.getObjectByName(name) as LineSegments2 | undefined;
       if (lines) this.replaceLinePositions(lines, positions);
     };
-    replace(
-      "globe-detail-borders",
-      densifyPolylinePositions(
-        clipLinesInsideBounds(detailOutlineLines(tile, this.tripRoute, this.riversOnMap()), tile.bbox),
-        OUTLINE_RADIUS,
-      ),
-    );
-    replace(
-      "globe-detail-rivers",
-      densifyPolylinePositions(
-        clipLinesInsideBounds(cruiseRiverOverlay(tile.rivers, tile.riverExtensions, this.tripRoute), tile.bbox),
-        RIVER_RADIUS,
-      ),
-    );
+    replace("globe-detail-borders", this.outlineBuffer(`detail:${this.riversOnMap() ? 1 : 0}`));
+    replace("globe-detail-rivers", this.outlineBuffer("detail-rivers"));
   }
 
   private async loadDetailLayer(): Promise<void> {
@@ -1942,11 +2051,15 @@ export class GlobeEngine {
       layer.name = "globe-detail";
       this.detailTile = tile;
       this.detailBounds = tile.bbox;
+      this.precomputeDetailOutlines();
+      this.precomputeWorldOutlines();
+      this.precomputeMidOutlines();
+      this.midRiverClipPositions = null;
+      this.midRiverAwayFromCruise = null;
       // Detail geometry extends past the tile bbox. Coarse lines resume outside
       // that box, so an unclipped detail stroke draws a second border beside them.
-      const outlineLines = clipLinesInsideBounds(detailOutlineLines(tile, this.tripRoute, this.riversOnMap()), tile.bbox);
       const borders = this.buildFatSegments(
-        densifyPolylinePositions(outlineLines, OUTLINE_RADIUS),
+        this.outlineBuffer(`detail:${this.riversOnMap() ? 1 : 0}`),
         OUTLINE_COLOR,
         OUTLINE_WIDTH,
         OUTLINE_OPACITY + 0.08,
@@ -1954,13 +2067,7 @@ export class GlobeEngine {
       );
       borders.name = "globe-detail-borders";
       const rivers = this.buildFatSegments(
-        densifyPolylinePositions(
-          clipLinesInsideBounds(
-            cruiseRiverOverlay(tile.rivers, tile.riverExtensions, this.tripRoute),
-            tile.bbox,
-          ),
-          RIVER_RADIUS,
-        ),
+        this.outlineBuffer("detail-rivers"),
         RIVER_COLOR,
         RIVER_WIDTH,
         RIVER_OPACITY,
