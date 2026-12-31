@@ -135,7 +135,9 @@ const MIN_DISTANCE = 1.012;
 const MAX_DISTANCE = 7.4;
 const FRAME_MARGIN = 1.34;
 const ROUTE_RADIUS = 1.0025;
-const SCENIC_RADIUS = 1.0026;
+// Scenic dashes and scenic flags share the cruise-route radius. A higher
+// scenic radius parallax-shifts the pole off the rendered route.
+const SCENIC_RADIUS = ROUTE_RADIUS;
 // Country names sit on the globe surface. Stop flags must share the route
 // radius: a pole planted at radius 1 parallax-shifts off the raised route,
 // and the gap grows as soon as the stop leaves the view center.
@@ -717,8 +719,7 @@ export class GlobeEngine {
     if (this.tripStops.length === 0) return;
     const positions: number[] = [];
     for (const stop of this.tripStops) {
-      const radius = stop.kind === "scenic" ? SCENIC_RADIUS : ROUTE_RADIUS;
-      const point = lonLatToVector3(stop.lon, stop.lat, radius);
+      const point = lonLatToVector3(stop.lon, stop.lat, ROUTE_RADIUS);
       positions.push(point.x, point.y, point.z);
     }
     const geometry = new THREE.BufferGeometry();
@@ -1291,8 +1292,7 @@ export class GlobeEngine {
         : cameraDistance > 2.2;
     const markers = this.tripStops.map((stop) => {
       // Pole base is the route surface point, not the globe mesh under it.
-      const radius = stop.kind === "scenic" ? SCENIC_RADIUS : ROUTE_RADIUS;
-      lonLatToVector3(stop.lon, stop.lat, radius, this.world);
+      lonLatToVector3(stop.lon, stop.lat, ROUTE_RADIUS, this.world);
       const facing = surfaceFacing(this.world, this.camera.position);
       const view = this.world.clone().applyMatrix4(this.camera.matrixWorldInverse);
       this.projected.copy(this.world).project(this.camera);

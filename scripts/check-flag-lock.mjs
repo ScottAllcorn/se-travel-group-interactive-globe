@@ -134,7 +134,10 @@ function isDebugMarker(rgb) {
 }
 
 function markerNear(png, seed, scale) {
-  const radius = Math.ceil(10 * scale);
+  // A 15 px cross reaches about 7 px. Keep the window inside that so a
+  // neighboring stop's cross, often about 12 px away on a phone, is not read
+  // as this stop's route vertex.
+  const radius = Math.ceil(6 * scale);
   const sx = Math.round(seed.x);
   const sy = Math.round(seed.y);
   const rows = new Map();
@@ -429,7 +432,10 @@ function poleBase(png, flag, scale, origin) {
     for (let x = Math.round(pinX - 3.4 * scale); x <= Math.round(pinX + 3.4 * scale); x += 1) {
       if (x < 1 || x >= png.width - 1) continue;
       const rgb = pixel(png, x, y);
-      if (rgb[0] >= 200 && rgb[1] >= 120 && rgb[2] < 130) xs.push(x);
+      // Port poles are gold. Scenic poles are cream, with blue above 130.
+      const goldShaft = rgb[0] >= 200 && rgb[1] >= 120 && rgb[2] < 130;
+      const scenicShaft = rgb[0] >= 230 && rgb[1] >= 210 && rgb[2] >= 170 && rgb[0] - rgb[2] >= 20;
+      if (goldShaft || scenicShaft) xs.push(x);
     }
     if (xs.length < 1) continue;
     // A left-hand name box has a gold border that can enter this window.
@@ -467,7 +473,9 @@ function poleBase(png, flag, scale, origin) {
     for (let x = Math.round(shaftX - 1.2 * scale); x <= Math.round(shaftX + 1.2 * scale); x += 1) {
       if (x < 1 || x >= png.width - 1) continue;
       const rgb = pixel(png, x, y);
-      if (rgb[0] >= 160 && rgb[1] >= 80 && rgb[2] < 150 && rgb[0] > rgb[2] + 20) {
+      const goldBase = rgb[0] >= 160 && rgb[1] >= 80 && rgb[2] < 150 && rgb[0] > rgb[2] + 20;
+      const scenicBase = rgb[0] >= 220 && rgb[1] >= 200 && rgb[2] >= 160 && rgb[0] - rgb[2] >= 16;
+      if (goldBase || scenicBase) {
         hit = true;
         break;
       }
