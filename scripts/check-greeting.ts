@@ -1,7 +1,9 @@
 import {
   GREETING_TAGLINE,
+  capitalisedUsername,
   greetingFor,
   msUntilGreetingChange,
+  signedInGreetingName,
 } from "../src/core/greeting.ts";
 
 function at(hours: number, minutes: number): Date {
@@ -45,5 +47,65 @@ if (beforeNoon < 50_000 || beforeNoon > 70_000) {
   failed = true;
 }
 
+const previewCustomerName = "Demo Client";
+const scott = signedInGreetingName({
+  role: "admin",
+  username: "scott",
+  displayName: "Scott",
+  customerName: previewCustomerName,
+});
+const erien = signedInGreetingName({
+  role: "admin",
+  username: "erien",
+  displayName: "Erien",
+  customerName: previewCustomerName,
+});
+const demo = signedInGreetingName({
+  role: "customer",
+  username: "demo",
+  displayName: "Demo",
+  customerName: "Demo Client",
+});
+const adminWithoutName = signedInGreetingName({
+  role: "admin",
+  username: "scott",
+  displayName: "",
+  customerName: previewCustomerName,
+});
+
+if (scott !== "Scott" || erien !== "Erien") {
+  console.error(`admin greeting names were ${scott} / ${erien}`);
+  failed = true;
+}
+if (scott === previewCustomerName || erien === previewCustomerName) {
+  console.error("admin greeting used the previewed customer");
+  failed = true;
+}
+if (demo !== "Demo Client") {
+  console.error(`customer greeting used ${demo} instead of customerName`);
+  failed = true;
+}
+if (adminWithoutName !== "Scott") {
+  console.error(`admin without a display name used ${adminWithoutName}`);
+  failed = true;
+}
+if (capitalisedUsername("scott") !== "Scott" || capitalisedUsername("erien") !== "Erien") {
+  console.error("capitalised username fallback was wrong");
+  failed = true;
+}
+if (greetingFor(at(9, 0), scott).line1 !== "Good Morning, Scott") {
+  console.error("admin greeting used a name other than the signed-in display name");
+  failed = true;
+}
+if (greetingFor(at(9, 0), erien).line1 !== "Good Morning, Erien") {
+  console.error("erien greeting did not use Erien");
+  failed = true;
+}
+if (greetingFor(at(9, 0), demo).line1 !== "Good Morning, Demo Client") {
+  console.error("demo greeting did not use Demo Client");
+  failed = true;
+}
+
 if (failed) process.exit(1);
 console.log("Greeting boundaries hold at 11:59, 12:00, 16:59, and 17:00.");
+console.log("Greeting name comes from the signed-in account.");

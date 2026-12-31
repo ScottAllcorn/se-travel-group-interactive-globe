@@ -30,6 +30,7 @@
     "test:satellite-seams": "node scripts/check-satellite-seams.mjs",
     "test:satellite-zoom": "node scripts/check-satellite-zoom.mjs",
     "test:greeting": "node --experimental-strip-types scripts/check-greeting.ts",
+    "test:greeting-live": "node scripts/check-greeting-live.mjs",
     "test:footnote": "node scripts/check-footnote.mjs",
     "test:mobile-layout": "node scripts/check-mobile-layout.mjs",
     "test:line-segments": "node --experimental-strip-types scripts/check-line-segments.ts",

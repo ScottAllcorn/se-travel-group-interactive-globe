@@ -233,6 +233,7 @@ export default {
           username: user.username,
           role: user.role,
           customerName: user.customerName,
+          displayName: user.displayName,
           satellite: satelliteAllowed(user.role, env),
         },
         { headers: noStore() },

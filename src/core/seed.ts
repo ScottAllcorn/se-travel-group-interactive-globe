@@ -76,8 +76,8 @@ async function syncAccountFromSecret(
       account.role === "customer" ? await ensureDemoCustomer(db) : null;
     try {
       await db.run(
-        `insert into users (id, username, password_hash, role, customer_id, active, secret_fingerprint)
-         values (?, ?, ?, ?, ?, 1, ?)`,
+        `insert into users (id, username, password_hash, role, customer_id, active, secret_fingerprint, display_name)
+         values (?, ?, ?, ?, ?, 1, ?, ?)`,
         [
           crypto.randomUUID(),
           account.username,
@@ -85,6 +85,7 @@ async function syncAccountFromSecret(
           account.role,
           customerId,
           fingerprint,
+          account.displayName,
         ],
       );
     } catch {
@@ -92,6 +93,11 @@ async function syncAccountFromSecret(
     }
     return;
   }
+
+  await db.run("update users set display_name = ? where id = ?", [
+    account.displayName,
+    existing.id,
+  ]);
 
   if (existing.secret_fingerprint === fingerprint) {
     return;

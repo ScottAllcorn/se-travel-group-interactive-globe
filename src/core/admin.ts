@@ -1,3 +1,4 @@
+import { capitalisedUsername } from "./greeting";
 import { generatePassword, hashPassword } from "./passwords";
 import type { SqlDb } from "./sql";
 
@@ -56,9 +57,10 @@ export async function mutateAdminUsers(
     const username = String(body.username ?? "")
       .trim()
       .toLowerCase();
-    const displayName = String(body.displayName ?? "").trim();
-    if (!username || !displayName) {
-      return json({ error: "Username and display name are required." }, 400);
+    const displayName =
+      String(body.displayName ?? "").trim() || capitalisedUsername(username);
+    if (!username) {
+      return json({ error: "Username is required." }, 400);
     }
     const existing = await db.all(
       "select id from users where lower(username) = ?",
@@ -95,9 +97,9 @@ export async function mutateAdminUsers(
 
     const userId = crypto.randomUUID();
     await db.run(
-      `insert into users (id, username, password_hash, role, customer_id, active)
-       values (?, ?, ?, 'customer', ?, 1)`,
-      [userId, username, await hashPassword(password), customerId],
+      `insert into users (id, username, password_hash, role, customer_id, active, display_name)
+       values (?, ?, ?, 'customer', ?, 1, ?)`,
+      [userId, username, await hashPassword(password), customerId, displayName],
     );
 
     return json({
