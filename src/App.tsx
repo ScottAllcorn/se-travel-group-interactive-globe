@@ -22,7 +22,7 @@ import {
   setRouteClip,
 } from "./globe/routeIndex";
 import { clusterFlags, clusterTripLabel, type FlagCluster } from "./globe/flagClusters";
-import { greetingFor, msUntilGreetingChange } from "./core/greeting";
+import { greetingFor, msUntilGreetingChange, signedInGreetingName } from "./core/greeting";
 
 type SourceLink = { name: string; url: string };
 
@@ -1374,10 +1374,7 @@ export function App({
   const openIndustries = industryItems(openStop?.about.industries);
   const greeting = greetingFor(
     greetingNow,
-    previewCustomers.find((customer) => customer.id === previewCustomerId)?.name ||
-      displayName ||
-      username ||
-      "",
+    signedInGreetingName({ displayName, username, role }),
   );
 
   return (

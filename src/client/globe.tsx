@@ -9,6 +9,7 @@ import "@fontsource/manrope/500.css";
 import "@fontsource/manrope/600.css";
 import "../index.css";
 import { App } from "../App";
+import { signedInGreetingName } from "../core/greeting";
 
 window.onerror = (message, source, lineno, colno, error) => {
   console.error("globe onerror", message, source, lineno, colno, error);
@@ -35,14 +36,18 @@ function GlobeRoot() {
       const data = (await response.json()) as {
         username: string;
         customerName?: string | null;
+        displayName?: string | null;
         role: "customer" | "admin";
         satellite?: boolean;
       };
       setSession({
         username: data.username,
-        displayName:
-          data.customerName?.trim() ||
-          data.username.replace(/^\w/, (letter) => letter.toUpperCase()),
+        displayName: signedInGreetingName({
+          role: data.role,
+          username: data.username,
+          displayName: data.displayName,
+          customerName: data.customerName,
+        }),
         role: data.role,
         satellite: Boolean(data.satellite),
       });

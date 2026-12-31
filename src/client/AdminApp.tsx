@@ -199,7 +199,7 @@ export function AdminApp({ username }: { username: string }) {
               </div>
               <div className="field">
                 <label htmlFor="displayName">Display name</label>
-                <input id="displayName" name="displayName" required />
+                <input id="displayName" name="displayName" />
               </div>
               <div className="field">
                 <label htmlFor="customerId">Customer</label>
