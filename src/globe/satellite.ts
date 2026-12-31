@@ -139,9 +139,17 @@ export function imageryZoomForTile(tileDevicePx: number, sampleZoom: number): nu
   return THREE.MathUtils.clamp(Math.round(zoom), MIN_ZOOM, MAX_ZOOM);
 }
 
-export function expectedImageryZoom(spanKm: number, cssWidth: number, dpr: number, lat: number): number {
-  const deviceWidth = Math.max(cssWidth, 1) * cappedPixelRatio(dpr);
-  const metersPerPixel = (spanKm * 1000) / deviceWidth;
+export function expectedImageryZoom(
+  spanKm: number,
+  cssWidth: number,
+  dpr: number,
+  lat: number,
+  cssHeight = cssWidth,
+): number {
+  // viewSpanKm is the longer ground side, so a tall phone uses canvas height.
+  const cssSpanPx = Math.max(cssWidth, cssHeight, 1);
+  const deviceSpanPx = cssSpanPx * cappedPixelRatio(dpr);
+  const metersPerPixel = (spanKm * 1000) / deviceSpanPx;
   const latScale = Math.max(0.2, Math.cos(THREE.MathUtils.degToRad(lat)));
   const zoom = Math.log2((40075016.686 * latScale) / (256 * Math.max(metersPerPixel, 1)));
   return THREE.MathUtils.clamp(Math.round(zoom), MIN_ZOOM, MAX_ZOOM);
@@ -201,7 +209,7 @@ function chooseZoomFromScreen(
   );
   const needed = cssSize
     ? imageryZoomForTile(cssSize * cappedPixelRatio(dpr), sampleZoom)
-    : expectedImageryZoom(viewSpanKm(camera), cssWidth, dpr, lat);
+    : expectedImageryZoom(viewSpanKm(camera), cssWidth, dpr, lat, cssHeight);
   // Stay on the level the screen needs. One extra level is the sharpest allowed.
   const zoom = Math.min(needed, MAX_ZOOM);
   return { zoom, needed };
