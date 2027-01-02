@@ -1,3 +1,4 @@
+import { fetchGeo } from "./fetchGeo.ts";
 import { geoUrl } from "./geoVersions.ts";
 
 export type LonLat = [number, number];
@@ -428,9 +429,9 @@ export function countriesAlongTrip(
 
 export async function loadCountryAtlas(): Promise<CountryAtlas> {
   const [response, overrideResponse, poleResponse] = await Promise.all([
-    fetch(geoUrl("/geo/countries-10m.json")),
-    fetch(geoUrl("/geo/country-label-overrides.json")),
-    fetch(geoUrl("/geo/country-poles.json")),
+    fetchGeo(geoUrl("/geo/countries-10m.json")),
+    fetchGeo(geoUrl("/geo/country-label-overrides.json")),
+    fetchGeo(geoUrl("/geo/country-poles.json")),
   ]);
   if (!response.ok) {
     throw new Error(`Country polygons failed to load (${response.status}).`);

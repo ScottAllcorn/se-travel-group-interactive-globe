@@ -17,15 +17,12 @@ import {
   type RiverCollection,
 } from "./geo";
 import {
-  bordersAwayFromRivers,
   clipLinesInsideBounds,
   clipLinesOutsideBounds,
   countryOutlineLines,
-  cruiseRiverOverlay,
-  detailOutlineLines,
-  midRiverLines,
 } from "./lineLayers";
 import { geoUrl } from "./geoVersions";
+import { fetchGeo } from "./fetchGeo";
 import { SatelliteLayer, viewSpanKm, type ImageryMode } from "./satellite";
 import { GlobeGestures, hitGlobeAt, projectWorld } from "./gestures";
 import { vectorToLonLat } from "./geo";
@@ -53,7 +50,7 @@ function probeRendererName(): string {
 
 async function loadTrimmedOutlines(path: string): Promise<LonLat[][] | null> {
   try {
-    const response = await fetch(geoUrl(path));
+    const response = await fetchGeo(geoUrl(path));
     if (!response.ok) return null;
     const payload = (await response.json()) as { lines?: LonLat[][] };
     return Array.isArray(payload.lines) ? payload.lines : null;
@@ -394,6 +391,7 @@ export class GlobeEngine {
   private softwareRenderer = false;
   private rendererName = "";
   private renderDirty = true;
+  private drawnCameraKey = "";
   private lastTilesLoaded = 0;
   private slowFrames = 0;
   private outlineWorker: Worker | null = null;
@@ -460,7 +458,7 @@ export class GlobeEngine {
       onCameraChange: () => {
         this.controls.update();
         this.noteManualCamera();
-        this.renderDirty = true;
+        this.invalidate();
       },
     });
 
@@ -479,6 +477,9 @@ export class GlobeEngine {
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(this.canvas.parentElement ?? this.canvas);
+    window.visualViewport?.addEventListener("resize", this.handleViewportChange);
+    window.visualViewport?.addEventListener("scroll", this.handleViewportChange);
+    window.addEventListener("resize", this.handleViewportChange);
 
     this.canvas.addEventListener("webglcontextlost", this.handleContextLost);
   }
@@ -491,8 +492,8 @@ export class GlobeEngine {
     this.animate();
     try {
       const [countriesResponse, riversResponse, trimmed] = await Promise.all([
-        fetch(geoUrl("/geo/countries-110m.geojson")),
-        fetch(geoUrl("/geo/rivers-110m.json")),
+        fetchGeo(geoUrl("/geo/countries-110m.geojson")),
+        fetchGeo(geoUrl("/geo/rivers-110m.json")),
         loadTrimmedOutlines("/geo/outlines-110m-noriver.json"),
       ]);
       if (!countriesResponse.ok) {
@@ -505,8 +506,7 @@ export class GlobeEngine {
       if (this.disposed) return;
       requestAnimationFrame(() => {
         if (this.disposed) return;
-        this.addWorldOutlines(collection, rivers, trimmed);
-        this.renderDirty = true;
+        void this.installWorldOutlines(collection, rivers, trimmed);
         // Build the closer outline buffers while the world view is idle so the
         // fly-in does not hitch when the camera crosses the detail thresholds.
         void this.ensureMidLayer();
@@ -551,11 +551,37 @@ export class GlobeEngine {
 
   setMeasurementHold(enabled: boolean): void {
     this.measurementHold = enabled;
-    this.renderDirty = true;
+    this.invalidate();
   }
 
   drawFrame(): void {
     this.renderScene(performance.now(), true);
+  }
+
+  private invalidate(): void {
+    this.renderDirty = true;
+  }
+
+  private handleViewportChange = (): void => {
+    this.resize();
+  };
+
+  private cameraKey(): string {
+    const position = this.camera.position;
+    const quaternion = this.camera.quaternion;
+    return [
+      position.x.toFixed(5),
+      position.y.toFixed(5),
+      position.z.toFixed(5),
+      quaternion.x.toFixed(5),
+      quaternion.y.toFixed(5),
+      quaternion.z.toFixed(5),
+      quaternion.w.toFixed(5),
+      this.camera.aspect.toFixed(4),
+      this.renderer.getPixelRatio().toFixed(3),
+      this.canvas.width,
+      this.canvas.height,
+    ].join(",");
   }
 
   private pixelRatio(): number {
@@ -581,11 +607,13 @@ export class GlobeEngine {
 
   panByPixels(dx: number, dy: number): void {
     this.rotateCameraByPixels(dx, dy);
+    this.invalidate();
     this.emitMarkers();
   }
 
   panContentBy(dx: number, dy: number): void {
     this.applyContentPan(dx, dy);
+    this.invalidate();
     this.emitMarkers();
   }
 
@@ -648,6 +676,7 @@ export class GlobeEngine {
     this.camera.lookAt(0, 0, 0);
     this.camera.updateMatrixWorld();
     this.savedPhoneView = null;
+    this.invalidate();
     this.emitMarkers();
   }
 
@@ -665,7 +694,7 @@ export class GlobeEngine {
     this.framedDistance = 0;
     this.frameWorld();
     this.setViewMode("world");
-    this.renderDirty = true;
+    this.invalidate();
   }
 
   flyToTrip(): void {
@@ -689,7 +718,7 @@ export class GlobeEngine {
     this.framedDistance = frame.distance;
     this.canvas.dataset.flyInComplete = "0";
     this.setViewMode("flying");
-    this.renderDirty = true;
+    this.invalidate();
   }
 
   viewModeName(): ViewMode {
@@ -761,7 +790,7 @@ export class GlobeEngine {
     this.coarseClipped = false;
     this.syncCoarseCoverage();
     this.emitMarkers();
-    this.renderDirty = true;
+    this.invalidate();
     if (this.canvas.dataset.flagLockDebug === "1") this.rebuildFlagLockDebug();
   }
 
@@ -1248,6 +1277,7 @@ export class GlobeEngine {
       this.applyContentPan(dx, dy);
     }
     this.framedDirection = this.camera.position.clone().normalize();
+    this.invalidate();
     this.emitMarkers();
   }
 
@@ -1311,6 +1341,7 @@ export class GlobeEngine {
       this.focusOnRoute(this.tripRoute);
       this.rebuildCruiseRoute(true);
       this.rebuildScenicDashes(true);
+      this.invalidate();
       this.canvas.dataset.flyInComplete = "1";
       this.canvas.dispatchEvent(new Event("fly-in-complete"));
       this.setViewMode("trip");
@@ -1539,6 +1570,9 @@ export class GlobeEngine {
     cancelAnimationFrame(this.frameId);
     this.resizeObserver?.disconnect();
     this.canvas.removeEventListener("webglcontextlost", this.handleContextLost);
+    window.visualViewport?.removeEventListener("resize", this.handleViewportChange);
+    window.visualViewport?.removeEventListener("scroll", this.handleViewportChange);
+    window.removeEventListener("resize", this.handleViewportChange);
     this.gestures.dispose();
     this.satellite.dispose();
     this.controls.dispose();
@@ -1575,6 +1609,8 @@ export class GlobeEngine {
       const onError = () => {
         worker.removeEventListener("message", onMessage);
         worker.removeEventListener("error", onError);
+        worker.terminate();
+        if (this.outlineWorker === worker) this.outlineWorker = null;
         reject(new Error("Outline worker failed."));
       };
       worker.addEventListener("message", onMessage);
@@ -1735,9 +1771,9 @@ export class GlobeEngine {
       this.detailRiverLines = result.rivers;
     } catch {
       if (this.disposed || this.detailTile !== tile) return;
-      this.detailOutlinePlain = detailOutlineLines(tile, route, false);
-      this.detailOutlineNoRiver = detailOutlineLines(tile, route, true);
-      this.detailRiverLines = cruiseRiverOverlay(tile.rivers, tile.riverExtensions, route);
+      this.detailOutlinePlain = [];
+      this.detailOutlineNoRiver = [];
+      this.detailRiverLines = [];
     }
     this.detailOutlineKey = key;
     const bounds = tile.bbox;
@@ -1760,7 +1796,7 @@ export class GlobeEngine {
       RIVER_RADIUS,
     );
     this.rebuildDetailLines();
-    this.renderDirty = true;
+    this.invalidate();
   }
 
   private worldOutlinePositions(): number[] {
@@ -1814,6 +1850,28 @@ export class GlobeEngine {
     this.canvas.dataset.coarseClipped = clipped ? "1" : "0";
   }
 
+  private async installWorldOutlines(
+    collection: CountryCollection,
+    rivers: RiverCollection,
+    trimmed: LonLat[][] | null,
+  ): Promise<void> {
+    const plain = countryOutlineLines(collection);
+    const outlines = trimmed ?? (await this.trimInWorker(plain, rivers.lines));
+    if (this.disposed) return;
+    this.addWorldOutlines(collection, rivers, outlines);
+    this.invalidate();
+  }
+
+  private async trimInWorker(borders: LonLat[][], rivers: LonLat[][]): Promise<LonLat[][]> {
+    try {
+      const result = await this.workerCall<{ lines: LonLat[][] }>({ kind: "trim", borders, rivers });
+      return result.lines;
+    } catch {
+      // Keep the main thread free. Untrimmed borders are preferable to a multi-second freeze.
+      return borders;
+    }
+  }
+
   private addWorldOutlines(
     collection: CountryCollection,
     rivers: RiverCollection,
@@ -1822,8 +1880,8 @@ export class GlobeEngine {
     this.worldCountries = collection;
     this.worldRiverSource = rivers.lines;
     this.worldOutlinePlain = countryOutlineLines(collection);
-    // The static asset is the normal path. Trim once only if that file is missing.
-    this.worldOutlineNoRiver = trimmed ?? bordersAwayFromRivers(this.worldOutlinePlain, this.worldRiverSource);
+    // Missing trim assets are filled by the worker before this runs.
+    this.worldOutlineNoRiver = trimmed ?? this.worldOutlinePlain;
     this.precomputeWorldOutlines();
     const layer = new THREE.Group();
     layer.name = "globe-world";
@@ -1862,7 +1920,7 @@ export class GlobeEngine {
     this.midCountries = collection;
     this.midRiverSource = rivers.lines;
     this.midOutlinePlain = countryOutlineLines(collection);
-    this.midOutlineNoRiver = trimmed ?? bordersAwayFromRivers(this.midOutlinePlain, this.midRiverSource);
+    this.midOutlineNoRiver = trimmed ?? this.midOutlinePlain;
     this.precomputeMidOutlines();
     const layer = new THREE.Group();
     layer.name = "globe-mid";
@@ -1897,7 +1955,7 @@ export class GlobeEngine {
       this.midRiverAwayFromCruise = result.lines;
     } catch {
       if (this.disposed || job !== this.midRiverJob) return;
-      this.midRiverAwayFromCruise = midRiverLines(rivers, route, null);
+      this.midRiverAwayFromCruise = rivers;
     } finally {
       if (job === this.midRiverJob) this.midRiverPending = false;
     }
@@ -1906,7 +1964,7 @@ export class GlobeEngine {
       ? densifyPolylinePositions(clipLinesOutsideBounds(this.midRiverAwayFromCruise, this.detailBounds), RIVER_RADIUS)
       : null;
     this.refreshMidRivers();
-    this.renderDirty = true;
+    this.invalidate();
   }
 
   private refreshMidRivers(): void {
@@ -2158,8 +2216,8 @@ export class GlobeEngine {
   private async loadMidLayer(): Promise<void> {
     try {
       const [countryResponse, riverResponse, trimmed] = await Promise.all([
-        fetch(geoUrl("/geo/countries-50m.geojson")),
-        fetch(geoUrl("/geo/rivers-50m.json")),
+        fetchGeo(geoUrl("/geo/countries-50m.geojson")),
+        fetchGeo(geoUrl("/geo/rivers-50m.json")),
         loadTrimmedOutlines("/geo/outlines-50m-noriver.json"),
       ]);
       if (!countryResponse.ok) {
@@ -2170,8 +2228,10 @@ export class GlobeEngine {
         ? ((await riverResponse.json()) as RiverCollection)
         : { lines: [] };
       if (this.disposed) return;
-      this.addCountryOutlines(collection, rivers, trimmed);
-      this.renderDirty = true;
+      const outlines = trimmed ?? (await this.trimInWorker(countryOutlineLines(collection), rivers.lines));
+      if (this.disposed) return;
+      this.addCountryOutlines(collection, rivers, outlines);
+      this.invalidate();
     } catch {
       this.midLoading = null;
     }
@@ -2184,7 +2244,7 @@ export class GlobeEngine {
 
   private async loadDetailManifest(): Promise<void> {
     try {
-      const response = await fetch(geoUrl("/geo/detail-tiles.json"));
+      const response = await fetchGeo(geoUrl("/geo/detail-tiles.json"));
       if (!response.ok) return;
       const manifest = (await response.json()) as {
         tiles?: { url: string; bbox: [number, number, number, number] }[];
@@ -2224,7 +2284,7 @@ export class GlobeEngine {
       return;
     }
     try {
-      const response = await fetch(geoUrl(url));
+      const response = await fetchGeo(geoUrl(url));
       if (!response.ok) {
         throw new Error(`Detail outlines failed to load (${response.status}).`);
       }
@@ -2269,7 +2329,7 @@ export class GlobeEngine {
       this.detailReady = true;
       this.coarseClipped = false;
       this.syncCoarseCoverage();
-      this.renderDirty = true;
+      this.invalidate();
     } catch {
       this.detailLoading = null;
     }
@@ -2340,7 +2400,7 @@ export class GlobeEngine {
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(this.pixelRatio());
     this.renderer.setSize(width, height, false);
-    this.renderDirty = true;
+    this.invalidate();
 
     const nextFit = this.frameDistance();
     this.controls.maxDistance = Math.max(MAX_DISTANCE, nextFit * 1.18);
@@ -2375,6 +2435,7 @@ export class GlobeEngine {
     // Let the first frame paint before the 10m tile and its line buffers load.
     if (this.detailArmed) this.updateLevelOfDetail();
     else this.detailArmed = true;
+    if (Math.abs(this.renderer.getPixelRatio() - this.pixelRatio()) > 0.001) this.resize();
     const pixelRatio = this.renderer.getPixelRatio();
     // Software fly-in skips satellite tile work so the camera move stays cheap.
     if (!(this.softwareRenderer && this.fly)) {
@@ -2387,7 +2448,7 @@ export class GlobeEngine {
     }
     if (this.satellite.tilesLoaded !== this.lastTilesLoaded) {
       this.lastTilesLoaded = this.satellite.tilesLoaded;
-      this.renderDirty = true;
+      this.invalidate();
     }
     this.applyImageryStyle();
     this.applyLodFade();
@@ -2402,6 +2463,7 @@ export class GlobeEngine {
       this.dashedMaterials.length > 0 ||
       Boolean(fading) ||
       this.measurementHold;
+    if (this.cameraKey() !== this.drawnCameraKey) this.invalidate();
     if (!force && !this.renderDirty && !animating) {
       this.emitMarkers();
       return;
@@ -2417,6 +2479,7 @@ export class GlobeEngine {
     this.camera.updateMatrixWorld();
     this.emitMarkers();
     this.renderDirty = false;
+    this.drawnCameraKey = this.cameraKey();
     if (!this.softwareRenderer && elapsed > 100) {
       this.slowFrames += 1;
       if (this.slowFrames >= 8) {
