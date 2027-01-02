@@ -70,6 +70,9 @@ export function GlobeCanvas({
         pick: (clientX: number, clientY: number) => { lon: number; lat: number } | null;
         project: (lon: number, lat: number, radius?: number) => { x: number; y: number } | null;
         distance: () => number;
+        center: () => { lon: number; lat: number };
+        moving: () => boolean;
+        setCamera: (lon: number, lat: number, distance: number) => void;
         inertia: () => boolean;
         flyToTrip: () => void;
         viewMode: () => string;
@@ -86,6 +89,9 @@ export function GlobeCanvas({
       pick: (clientX, clientY) => engine.pickSurface(clientX, clientY),
       project: (lon, lat, radius) => engine.projectSurface(lon, lat, radius),
       distance: () => engine.cameraDistance(),
+      center: () => engine.cameraCenter(),
+      moving: () => engine.cameraMoving(),
+      setCamera: (lon, lat, distance) => engine.setCameraView(lon, lat, distance),
       inertia: () => engine.inertiaActive(),
       flyToTrip: () => engine.flyToTrip(),
       viewMode: () => engine.viewModeName(),

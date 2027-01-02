@@ -605,6 +605,31 @@ export class GlobeEngine {
     return this.camera.position.length();
   }
 
+  cameraCenter(): { lon: number; lat: number } {
+    return vectorToLonLat(this.camera.position);
+  }
+
+  cameraMoving(): boolean {
+    return Boolean(this.fly) || this.gestures.busy;
+  }
+
+  setCameraView(lon: number, lat: number, distance: number): void {
+    if (!Number.isFinite(lon) || !Number.isFinite(lat) || !Number.isFinite(distance)) return;
+    this.fly = null;
+    this.flyQueued = false;
+    this.gestures.cancelMotion();
+    const next = Math.min(this.controls.maxDistance, Math.max(this.controls.minDistance, distance));
+    this.camera.up.set(0, 1, 0);
+    this.camera.position.copy(lonLatToVector3(lon, lat, 1)).multiplyScalar(next);
+    this.controls.target.set(0, 0, 0);
+    this.controls.update();
+    this.camera.updateMatrixWorld();
+    if (this.viewMode === "flying" || this.viewMode === "trip") this.setViewMode("manual");
+    this.noteManualCamera();
+    this.invalidate();
+    this.emitMarkers();
+  }
+
   panByPixels(dx: number, dy: number): void {
     this.rotateCameraByPixels(dx, dy);
     this.invalidate();

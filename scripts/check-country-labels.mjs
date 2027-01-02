@@ -866,6 +866,23 @@ async function readWorldLabels(page, limbProbe = null) {
   }, limbProbe);
 }
 
+async function waitForCameraIdle(page) {
+  await page.waitForFunction(() => {
+    const surface = document.querySelector("canvas")?.globeSurface;
+    return Boolean(surface) && !surface.moving() && !surface.inertia();
+  }, null, { timeout: 8000 });
+}
+
+async function danubeCenter(page) {
+  return page.evaluate(async () => {
+    const payload = await fetch("/api/trips", { cache: "no-store" }).then((response) => response.json());
+    const route = payload.trips?.[0]?.route ?? [];
+    if (route.length < 1) return null;
+    const point = route[Math.floor(route.length / 2)];
+    return { lon: point[0], lat: point[1] };
+  });
+}
+
 async function settleRenderedFrame(page) {
   await page.evaluate(async () => {
     const canvas = document.querySelector("canvas");
@@ -900,45 +917,38 @@ async function checkDesktopMidBorders() {
   });
   const page = await context.newPage();
   await loginWorld(page);
-  for (let step = 0; step < 16; step += 1) {
-    const view = await page.evaluate(() => {
-      const canvas = document.querySelector("canvas");
-      const stage = document.querySelector(".globe-stage").getBoundingClientRect();
-      const point = canvas.globeSurface.project(9.6126, 51.0408);
-      return {
-        point,
-        cx: Number(canvas.dataset.globeCx),
-        cy: Number(canvas.dataset.globeCy),
-        stageLeft: stage.left,
-        stageTop: stage.top,
-      };
-    });
-    if (view.point) {
-      const dx = view.point.x - view.stageLeft - view.cx;
-      const dy = view.point.y - view.stageTop - view.cy;
-      if (Math.hypot(dx, dy) < 48) break;
-      const box = await page.locator("canvas").boundingBox();
-      await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
-      await page.mouse.down();
-      await page.mouse.move(
-        box.x + box.width * 0.5 - Math.max(-180, Math.min(180, dx)),
-        box.y + box.height * 0.5 - Math.max(-120, Math.min(120, dy)),
-        { steps: 8 },
-      );
-      await page.mouse.up();
-      await page.waitForTimeout(160);
-    } else {
-      await dragGlobe(page, -140);
-    }
+  await waitForCameraIdle(page);
+  const danube = await danubeCenter(page);
+  if (!danube) {
+    console.error("desktop mid: the trip route has no Danube center");
+    failed = true;
+    await context.close();
+    return;
   }
-  for (let step = 0; step < 40; step += 1) {
-    const span = await page.evaluate(() => Number(document.querySelector("canvas").dataset.viewSpanKm || "0"));
-    if (span > 0 && span <= 7800 && span >= 7000) break;
-    const box = await page.locator("canvas").boundingBox();
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    const delta = span > 10000 || span === 0 ? -80 : span > 7800 ? -40 : 40;
-    await page.mouse.wheel(0, delta);
-    await page.waitForTimeout(180);
+  // 7375.6 km was measured at camera distance 1.890747. Scale that altitude to 7600 km.
+  const midDistance = 1 + 0.8907471928445623 * (7600 / 7375.6);
+  await page.evaluate(({ lon, lat, distance }) => {
+    document.querySelector("canvas").globeSurface.setCamera(lon, lat, distance);
+  }, { lon: danube.lon, lat: danube.lat, distance: midDistance });
+  await waitForCameraIdle(page);
+  const framed = await page.evaluate(() => {
+    const surface = document.querySelector("canvas").globeSurface;
+    return {
+      center: surface.center(),
+      distance: surface.distance(),
+      moving: surface.moving(),
+      span: Number(document.querySelector("canvas").dataset.viewSpanKm || "0"),
+    };
+  });
+  const centerError = Math.hypot(framed.center.lon - danube.lon, framed.center.lat - danube.lat);
+  console.log(
+    `desktop mid: camera ${framed.center.lat.toFixed(3)}N ${framed.center.lon.toFixed(3)}E, target ${danube.lat.toFixed(3)}N ${danube.lon.toFixed(3)}E, error ${centerError.toFixed(3)} deg, distance ${framed.distance.toFixed(3)}`,
+  );
+  if (framed.moving || !(centerError <= 0.35)) {
+    console.error(
+      `desktop mid: camera center ${framed.center.lat.toFixed(3)}N ${framed.center.lon.toFixed(3)}E was not over the Danube`,
+    );
+    failed = true;
   }
   await settleRenderedFrame(page);
   const span = await page.evaluate(() => Number(document.querySelector("canvas").dataset.viewSpanKm || "0"));
