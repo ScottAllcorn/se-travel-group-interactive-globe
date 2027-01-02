@@ -79,6 +79,7 @@ export function GlobeCanvas({
         panContentBy: (dx: number, dy: number) => void;
         savePhoneView: () => void;
         restorePhoneView: () => void;
+        drawFrame: () => void;
       };
     };
     surface.globeSurface = {
@@ -94,6 +95,7 @@ export function GlobeCanvas({
       panContentBy: (dx, dy) => engine.panContentBy(dx, dy),
       savePhoneView: () => engine.savePhoneView(),
       restorePhoneView: () => engine.restorePhoneView(),
+      drawFrame: () => engine.drawFrame(),
     };
     void engine.start().then(() => {
       engine.setTripOverlay(tripRef.current);

@@ -69,12 +69,54 @@ async function record(page, action) {
 }
 
 let failed = false;
-const browser = await chromium.launch({
-  headless: true,
-  args: ["--use-gl=angle", "--enable-webgl", "--ignore-gpu-blocklist"],
-});
 
-for (const width of [1440, 1024]) {
+async function measureStartup(browser, label) {
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    deviceScaleFactor: 1,
+  });
+  const page = await context.newPage();
+  await page.goto(`${baseUrl}/login`);
+  await page.fill("#username", "demo");
+  await page.fill("#password", readPassword());
+  await page.click("button[type=submit]");
+  await page.waitForSelector('[data-app-ready="true"]', { timeout: 30000 });
+  const tasks = await page.evaluate(async () => {
+    const found = [];
+    const observer = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) found.push(entry.duration);
+    });
+    observer.observe({ type: "longtask" });
+    const canvas = document.querySelector("canvas");
+    const mode = document.querySelector("[data-view-mode]")?.getAttribute("data-view-mode") || "";
+    if (mode !== "trip") {
+      canvas?.globeSurface?.flyToTrip?.();
+      await new Promise((resolve) => {
+        const done = () => {
+          if (canvas?.dataset.flyInComplete === "1") resolve();
+        };
+        canvas?.addEventListener("fly-in-complete", done, { once: true });
+        setTimeout(resolve, 20000);
+      });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 15000));
+    observer.disconnect();
+    return found;
+  });
+  const over = tasks.filter((duration) => duration > 200);
+  const max = tasks.length ? Math.max(...tasks) : 0;
+  console.log(
+    `${label} startup: longtasks ${tasks.length} over200 ${over.length} max ${max.toFixed(1)} ms`,
+  );
+  if (over.length > 0) {
+    console.error(`${label} startup: ${over.length} long tasks over 200 ms after ready`);
+    failed = true;
+  }
+  await context.close();
+}
+
+async function runFrames(browser, label, widths, swiftshader) {
+for (const width of widths) {
   for (const imagery of ["map", "satellite"]) {
     const context = await browser.newContext({
       viewport: { width, height: width === 1440 ? 900 : 768 },
@@ -90,7 +132,7 @@ for (const width of [1440, 1024]) {
     // Headless software GL idle frames land on 66.7 or 83.3 ms. The idle p95
     // is the frame time this run actually sustains while the globe is still.
     const idleFrame = percentile(idle.frames, 95);
-    console.log(`${width} ${imagery} idle: p95 ${idleFrame.toFixed(1)} ms`);
+    console.log(`${label} ${width} ${imagery} idle: p95 ${idleFrame.toFixed(1)} ms`);
 
     const dragSample = await record(page, async () => {
       const box = await page.locator("canvas").boundingBox();
@@ -143,21 +185,32 @@ for (const width of [1440, 1024]) {
       const max = frames.length ? Math.max(...frames) : 0;
       const p50 = percentile(frames, 50);
       console.log(
-        `${width} ${imagery} ${phase}: frames ${frames.length} p50 ${p50.toFixed(1)} p95 ${p95.toFixed(1)} max ${max.toFixed(1)} longtasks ${sample.tasks.length}`,
+        `${label} ${width} ${imagery} ${phase}: frames ${frames.length} p50 ${p50.toFixed(1)} p95 ${p95.toFixed(1)} max ${max.toFixed(1)} longtasks ${sample.tasks.length}`,
       );
+      if (swiftshader) {
+        if (phase === "drag" && !(p50 < 250)) {
+          console.error(`${label} ${width} ${imagery} drag: p50 ${p50.toFixed(1)} ms exceeds 250 ms`);
+          failed = true;
+        }
+        if (!(max < 1000)) {
+          console.error(`${label} ${width} ${imagery} ${phase}: max frame ${max.toFixed(1)} ms exceeds 1000 ms`);
+          failed = true;
+        }
+        continue;
+      }
       if (sample.tasks.length > 0) {
-        console.error(`${width} ${imagery} ${phase}: ${sample.tasks.length} long tasks`);
+        console.error(`${label} ${width} ${imagery} ${phase}: ${sample.tasks.length} long tasks`);
         failed = true;
       }
       if (!(idleFrame > 0) || !(max <= idleFrame * MAX_IDLE_MULTIPLE)) {
         console.error(
-          `${width} ${imagery} ${phase}: max frame ${max.toFixed(1)} ms exceeds ${MAX_IDLE_MULTIPLE}x idle ${idleFrame.toFixed(1)} ms`,
+          `${label} ${width} ${imagery} ${phase}: max frame ${max.toFixed(1)} ms exceeds ${MAX_IDLE_MULTIPLE}x idle ${idleFrame.toFixed(1)} ms`,
         );
         failed = true;
       }
       if (!(idleFrame > 0) || !(p95 <= idleFrame * P95_IDLE_MULTIPLE)) {
         console.error(
-          `${width} ${imagery} ${phase}: p95 ${p95.toFixed(1)} ms exceeds ${P95_IDLE_MULTIPLE}x idle ${idleFrame.toFixed(1)} ms`,
+          `${label} ${width} ${imagery} ${phase}: p95 ${p95.toFixed(1)} ms exceeds ${P95_IDLE_MULTIPLE}x idle ${idleFrame.toFixed(1)} ms`,
         );
         failed = true;
       }
@@ -165,8 +218,22 @@ for (const width of [1440, 1024]) {
     await context.close();
   }
 }
+}
 
+const browser = await chromium.launch({
+  headless: true,
+  args: ["--use-gl=angle", "--enable-webgl", "--ignore-gpu-blocklist"],
+});
+await measureStartup(browser, "standard");
+await runFrames(browser, "standard", [1440, 1024], false);
 await browser.close();
+
+const swift = await chromium.launch({
+  headless: true,
+  args: ["--disable-gpu", "--use-gl=swiftshader", "--enable-webgl", "--ignore-gpu-blocklist"],
+});
+await runFrames(swift, "swiftshader", [1440], true);
+await swift.close();
 if (failed) {
   console.error("Frame-time checks failed.");
   process.exit(1);

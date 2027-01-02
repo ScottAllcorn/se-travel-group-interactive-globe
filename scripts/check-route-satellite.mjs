@@ -164,6 +164,7 @@ for (const viewport of [
   await page.addStyleTag({ content: ".flag-layer, .country-label, .map-attribution { visibility: hidden !important; }" });
   await page.waitForTimeout(80);
 
+  await page.evaluate(() => document.querySelector("canvas")?.globeSurface?.drawFrame?.());
   const shot = await page.locator("canvas.globe-canvas").screenshot();
   const png = decodePng(shot);
   const cookie = (await context.cookies()).map((entry) => `${entry.name}=${entry.value}`).join("; ");

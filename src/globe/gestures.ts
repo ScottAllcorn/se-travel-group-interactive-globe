@@ -146,7 +146,7 @@ export class GlobeGestures {
   }
 
   get busy(): boolean {
-    return this.mode !== "idle" || this.inertiaActive;
+    return this.mode !== "idle" || this.inertiaActive || this.zoomTargetDistance != null;
   }
 
   get inertiaActive(): boolean {

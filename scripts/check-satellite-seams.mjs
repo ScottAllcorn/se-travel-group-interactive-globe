@@ -152,6 +152,7 @@ for (const viewport of [
     timeout: 20000,
   });
   await page.waitForTimeout(1800);
+  await page.evaluate(() => document.querySelector("canvas")?.globeSurface?.drawFrame?.());
   const shot = await page.locator("canvas").screenshot({ type: "png" });
   const png = decodePng(shot);
   const seams = straightSeams(png);

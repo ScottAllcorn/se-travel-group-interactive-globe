@@ -1,5 +1,15 @@
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+
+const precompute = spawnSync(
+  process.execPath,
+  ["--experimental-strip-types", "scripts/precompute-river-outlines.mjs"],
+  { stdio: "inherit" },
+);
+if (precompute.status !== 0) {
+  throw new Error("Could not precompute river-trimmed outlines.");
+}
 
 const files = [
   ["/geo/countries-110m.geojson", "data/countries-110m.geojson"],
@@ -10,6 +20,8 @@ const files = [
   ["/geo/central-europe-10m.json", "data/central-europe-10m.json"],
   ["/geo/detail-tiles.json", "data/detail-tiles.json"],
   ["/geo/country-label-overrides.json", "data/country-label-overrides.json"],
+  ["/geo/outlines-110m-noriver.json", "data/outlines-110m-noriver.json"],
+  ["/geo/outlines-50m-noriver.json", "data/outlines-50m-noriver.json"],
 ];
 
 const versions = {};
