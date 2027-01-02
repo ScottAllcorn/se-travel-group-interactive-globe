@@ -10,6 +10,14 @@ const precompute = spawnSync(
 if (precompute.status !== 0) {
   throw new Error("Could not precompute river-trimmed outlines.");
 }
+const poles = spawnSync(
+  process.execPath,
+  ["--experimental-strip-types", "scripts/precompute-country-poles.mjs"],
+  { stdio: "inherit" },
+);
+if (poles.status !== 0) {
+  throw new Error("Could not precompute country label poles.");
+}
 
 const files = [
   ["/geo/countries-110m.geojson", "data/countries-110m.geojson"],
@@ -22,6 +30,7 @@ const files = [
   ["/geo/country-label-overrides.json", "data/country-label-overrides.json"],
   ["/geo/outlines-110m-noriver.json", "data/outlines-110m-noriver.json"],
   ["/geo/outlines-50m-noriver.json", "data/outlines-50m-noriver.json"],
+  ["/geo/country-poles.json", "data/country-poles.json"],
 ];
 
 const versions = {};

@@ -56,6 +56,10 @@ export function viteStaticCopy() {
         path.resolve("data/outlines-50m-noriver.json"),
         path.join(destDir, "outlines-50m-noriver.json"),
       );
+      await copyFile(
+        path.resolve("data/country-poles.json"),
+        path.join(destDir, "country-poles.json"),
+      );
     },
   };
 }

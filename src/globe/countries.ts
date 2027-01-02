@@ -29,6 +29,7 @@ export type CountryAtlas = {
   source: string;
   countries: CountryShape[];
   labelOverrides?: Record<string, CountryLabelOverride>;
+  poles?: Record<string, (LonLat | null)[]>;
 };
 
 export type CountryCandidate = {
@@ -228,7 +229,7 @@ function polygonBoundaryDistance(polygon: CountryPolygon, lon: number, lat: numb
 }
 
 /** Pole of inaccessibility of one polygon: an interior point farthest from the border. */
-function poleOfInaccessibility(polygon: CountryPolygon): LonLat | null {
+export function poleOfInaccessibility(polygon: CountryPolygon): LonLat | null {
   const box = polygonBbox(polygon);
   let best: LonLat | null = null;
   let bestDistance = -1;
@@ -266,27 +267,8 @@ export function borderDistanceKm(atlas: CountryAtlas, name: string, lon: number,
   return degrees * Math.max(kmPerDeg, 40);
 }
 
-function polygonVertexKeys(polygon: CountryPolygon): Set<string> {
-  const keys = new Set<string>();
-  for (const ring of polygon) {
-    for (const [lon, lat] of ring) keys.add(`${lon.toFixed(4)},${lat.toFixed(4)}`);
-  }
-  return keys;
-}
-
 function polygonAt(country: CountryShape, lon: number, lat: number): CountryPolygon | null {
   return country.polygons.find((polygon) => pointInPolygon(lon, lat, polygon)) ?? null;
-}
-
-function sharesLandBorder(left: Set<string>, right: Set<string>): boolean {
-  const [small, large] = left.size < right.size ? [left, right] : [right, left];
-  let shared = 0;
-  for (const key of small) {
-    if (!large.has(key)) continue;
-    shared += 1;
-    if (shared >= 2) return true;
-  }
-  return false;
 }
 
 function labelAnchor(
@@ -294,7 +276,9 @@ function labelAnchor(
   country: CountryShape,
   polygon: CountryPolygon | null = largestPolygon(country),
 ): { lon: number; lat: number } | null {
-  const pole = polygon ? poleOfInaccessibility(polygon) : null;
+  const polygonIndex = polygon ? country.polygons.indexOf(polygon) : -1;
+  const cached = polygonIndex >= 0 ? atlas.poles?.[country.name]?.[polygonIndex] : undefined;
+  const pole = cached !== undefined ? cached : polygon ? poleOfInaccessibility(polygon) : null;
   if (!pole || !contains(country, pole[0], pole[1])) return null;
   const override = atlas.labelOverrides?.[country.name];
   if (
@@ -347,13 +331,60 @@ export function neighborCountries(
   routePolygons: { name: string; polygon: CountryPolygon }[],
 ): CountryShape[] {
   const routeNames = new Set(routePolygons.map((entry) => entry.name));
-  const routeKeys = routePolygons.map((entry) => polygonVertexKeys(entry.polygon));
-  const neighbors: CountryShape[] = [];
+  // Index each border vertex once. Comparing every country with every route
+  // polygon rebuilt those sets on the main thread and froze startup.
+  const owners = new Map<string, { country: CountryShape; polygon: number }[]>();
+  let west = Infinity;
+  let south = Infinity;
+  let east = -Infinity;
+  let north = -Infinity;
+  for (const entry of routePolygons) {
+    for (const [lon, lat] of entry.polygon[0] ?? []) {
+      west = Math.min(west, lon);
+      south = Math.min(south, lat);
+      east = Math.max(east, lon);
+      north = Math.max(north, lat);
+    }
+  }
   for (const country of atlas.countries) {
     if (routeNames.has(country.name)) continue;
-    const keys = country.polygons.map((polygon) => polygonVertexKeys(polygon));
-    if (routeKeys.some((routeKey) => keys.some((key) => sharesLandBorder(routeKey, key)))) {
-      neighbors.push(country);
+    const [countryWest, countrySouth, countryEast, countryNorth] = country.bbox;
+    if (countryEast < west || countryWest > east || countryNorth < south || countrySouth > north) continue;
+    country.polygons.forEach((polygon, polygonIndex) => {
+      const seen = new Set<string>();
+      for (const ring of polygon) {
+        for (const [lon, lat] of ring) {
+          const key = `${lon.toFixed(4)},${lat.toFixed(4)}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const list = owners.get(key);
+          if (list) list.push({ country, polygon: polygonIndex });
+          else owners.set(key, [{ country, polygon: polygonIndex }]);
+        }
+      }
+    });
+  }
+  const shared = new Map<string, number>();
+  const neighbors: CountryShape[] = [];
+  const found = new Set<string>();
+  for (const entry of routePolygons) {
+    shared.clear();
+    const seen = new Set<string>();
+    for (const ring of entry.polygon) {
+      for (const [lon, lat] of ring) {
+        const key = `${lon.toFixed(4)},${lat.toFixed(4)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        for (const owner of owners.get(key) ?? []) {
+          const slot = `${owner.country.name}:${owner.polygon}`;
+          const count = (shared.get(slot) ?? 0) + 1;
+          shared.set(slot, count);
+          if (count >= 2 && !found.has(owner.country.name)) {
+            found.add(owner.country.name);
+            neighbors.push(owner.country);
+          }
+        }
+      }
     }
   }
   neighbors.sort((left, right) => left.name.localeCompare(right.name));
@@ -396,9 +427,10 @@ export function countriesAlongTrip(
 }
 
 export async function loadCountryAtlas(): Promise<CountryAtlas> {
-  const [response, overrideResponse] = await Promise.all([
+  const [response, overrideResponse, poleResponse] = await Promise.all([
     fetch(geoUrl("/geo/countries-10m.json")),
     fetch(geoUrl("/geo/country-label-overrides.json")),
+    fetch(geoUrl("/geo/country-poles.json")),
   ]);
   if (!response.ok) {
     throw new Error(`Country polygons failed to load (${response.status}).`);
@@ -406,6 +438,9 @@ export async function loadCountryAtlas(): Promise<CountryAtlas> {
   const atlas = (await response.json()) as CountryAtlas;
   if (overrideResponse.ok) {
     atlas.labelOverrides = (await overrideResponse.json()) as Record<string, CountryLabelOverride>;
+  }
+  if (poleResponse.ok) {
+    atlas.poles = (await poleResponse.json()) as Record<string, (LonLat | null)[]>;
   }
   return atlas;
 }

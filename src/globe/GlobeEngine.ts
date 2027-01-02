@@ -37,16 +37,18 @@ function rendererName(gl: WebGLRenderingContext | WebGL2RenderingContext): strin
 }
 
 function isSoftwareRendererName(name: string): boolean {
-  return /swiftshader|llvmpipe|software/i.test(name);
+  // llvmpipe can still draw the normal fat lines inside the frame budget.
+  // SwiftShader and other software rasterizers need the lighter path.
+  return /swiftshader|software/i.test(name) && !/llvmpipe/i.test(name);
 }
 
-function probeSoftwareRenderer(): boolean {
+function probeRendererName(): string {
   const probe = document.createElement("canvas");
   const gl = probe.getContext("webgl2") ?? probe.getContext("webgl");
-  if (!gl) return false;
-  const software = isSoftwareRendererName(rendererName(gl));
+  if (!gl) return "";
+  const name = rendererName(gl);
   gl.getExtension("WEBGL_lose_context")?.loseContext();
-  return software;
+  return name;
 }
 
 async function loadTrimmedOutlines(path: string): Promise<LonLat[][] | null> {
@@ -344,7 +346,7 @@ export class GlobeEngine {
   private cruiseBuiltAt = 0;
   private readonly lineMaterials: LineMaterial[] = [];
   private readonly dashedMaterials: LineMaterial[] = [];
-  private readonly outlineMaterials: LineMaterial[] = [];
+  private readonly outlineMaterials: Array<LineMaterial | THREE.LineBasicMaterial> = [];
   private dashClock = 0;
   private scenicPieces: LonLat[][] = [];
   private scenicViewKey = "";
@@ -390,16 +392,23 @@ export class GlobeEngine {
   private imageryVisible = false;
   private detailArmed = false;
   private softwareRenderer = false;
+  private rendererName = "";
   private renderDirty = true;
   private lastTilesLoaded = 0;
   private slowFrames = 0;
+  private outlineWorker: Worker | null = null;
+  private outlineWorkerSeq = 0;
+  private detailOutlineKey = "";
+  private midRiverJob = 0;
+  private midRiverPending = false;
   private readonly projected = new THREE.Vector3();
   private readonly world = new THREE.Vector3();
 
   constructor(canvas: HTMLCanvasElement, handlers: GlobeEngineHandlers = {}) {
     this.canvas = canvas;
     this.handlers = handlers;
-    this.softwareRenderer = probeSoftwareRenderer();
+    this.rendererName = probeRendererName();
+    this.softwareRenderer = isSoftwareRendererName(this.rendererName);
     const antialias = !this.softwareRenderer;
 
     const context = canvas.getContext("webgl2", { antialias, alpha: false })
@@ -407,8 +416,9 @@ export class GlobeEngine {
     if (!context) {
       throw new Error("WebGL is unavailable in this browser.");
     }
+    if (!this.rendererName) this.rendererName = rendererName(context);
     if (!this.softwareRenderer) {
-      this.softwareRenderer = isSoftwareRendererName(rendererName(context));
+      this.softwareRenderer = isSoftwareRendererName(this.rendererName);
     }
 
     this.renderer = new THREE.WebGLRenderer({
@@ -692,6 +702,8 @@ export class GlobeEngine {
     this.tripStops = trip?.stops ?? [];
     this.tripRoute = trip?.route ?? [];
     this.midRiverAwayFromCruise = null;
+    this.midRiverJob += 1;
+    this.midRiverPending = false;
     this.midRiverOpenPositions = null;
     this.midRiverClipPositions = null;
     this.tripCountries = trip?.countries ?? [];
@@ -1510,7 +1522,9 @@ export class GlobeEngine {
 
   private updateRouteStyle(): void {
     for (const material of this.lineMaterials) this.syncMaterialResolution(material);
-    for (const material of this.outlineMaterials) this.syncMaterialResolution(material);
+    for (const material of this.outlineMaterials) {
+      if (material instanceof LineMaterial) this.syncMaterialResolution(material);
+    }
     this.updateDashSize();
   }
 
@@ -1541,6 +1555,32 @@ export class GlobeEngine {
     });
 
     this.renderer.dispose();
+    this.outlineWorker?.terminate();
+    this.outlineWorker = null;
+  }
+
+  private workerCall<T>(payload: Record<string, unknown>): Promise<T> {
+    if (!this.outlineWorker) {
+      this.outlineWorker = new Worker(new URL("./outlineWorker.ts", import.meta.url), { type: "module" });
+    }
+    const id = ++this.outlineWorkerSeq;
+    const worker = this.outlineWorker;
+    return new Promise((resolve, reject) => {
+      const onMessage = (event: MessageEvent<{ id: number }>) => {
+        if (event.data.id !== id) return;
+        worker.removeEventListener("message", onMessage);
+        worker.removeEventListener("error", onError);
+        resolve(event.data as T);
+      };
+      const onError = () => {
+        worker.removeEventListener("message", onMessage);
+        worker.removeEventListener("error", onError);
+        reject(new Error("Outline worker failed."));
+      };
+      worker.addEventListener("message", onMessage);
+      worker.addEventListener("error", onError);
+      worker.postMessage({ ...payload, id });
+    });
   }
 
   private buildGlobeBody(): void {
@@ -1610,9 +1650,13 @@ export class GlobeEngine {
     }
   }
 
-  private replaceLinePositions(lines: LineSegments2, positions: number[]): void {
-    const geometry = lines.geometry as LineSegmentsGeometry;
-    geometry.setPositions(positions.length >= 6 ? positions : [0, 0, 0, 0, 0, 0.0001]);
+  private replaceLinePositions(lines: LineSegments2 | THREE.LineSegments, positions: number[]): void {
+    const safe = positions.length >= 6 ? positions : [0, 0, 0, 0, 0, 0.0001];
+    if ((lines as LineSegments2).isLineSegments2) {
+      (lines.geometry as LineSegmentsGeometry).setPositions(safe);
+      return;
+    }
+    lines.geometry.setAttribute("position", new THREE.Float32BufferAttribute(safe, 3));
   }
 
   private outlineBuffer(key: string): number[] {
@@ -1670,14 +1714,33 @@ export class GlobeEngine {
 
   private precomputeDetailOutlines(): void {
     if (!this.detailTile) return;
-    this.detailOutlinePlain = detailOutlineLines(this.detailTile, this.tripRoute, false);
-    this.detailOutlineNoRiver = detailOutlineLines(this.detailTile, this.tripRoute, true);
-    this.detailRiverLines = cruiseRiverOverlay(
-      this.detailTile.rivers,
-      this.detailTile.riverExtensions,
-      this.tripRoute,
-    );
-    const bounds = this.detailTile.bbox;
+    void this.prepareDetailOutlines();
+  }
+
+  private async prepareDetailOutlines(): Promise<void> {
+    if (!this.detailTile) return;
+    const tile = this.detailTile;
+    const route = this.tripRoute;
+    const key = `${this.activeDetailUrl ?? ""}:${route.length}:${route[0]?.join(",") ?? ""}:${route[route.length - 1]?.join(",") ?? ""}`;
+    if (key === this.detailOutlineKey && this.detailOutlinePlain.length > 0) return;
+    try {
+      const result = await this.workerCall<{
+        plain: LonLat[][];
+        noRiver: LonLat[][];
+        rivers: LonLat[][];
+      }>({ kind: "detail", tile, route });
+      if (this.disposed || this.detailTile !== tile) return;
+      this.detailOutlinePlain = result.plain;
+      this.detailOutlineNoRiver = result.noRiver;
+      this.detailRiverLines = result.rivers;
+    } catch {
+      if (this.disposed || this.detailTile !== tile) return;
+      this.detailOutlinePlain = detailOutlineLines(tile, route, false);
+      this.detailOutlineNoRiver = detailOutlineLines(tile, route, true);
+      this.detailRiverLines = cruiseRiverOverlay(tile.rivers, tile.riverExtensions, route);
+    }
+    this.detailOutlineKey = key;
+    const bounds = tile.bbox;
     this.storeOutlinePositions(
       "detail:0",
       clipLinesInsideBounds(this.detailOutlinePlain, bounds),
@@ -1696,6 +1759,8 @@ export class GlobeEngine {
       true,
       RIVER_RADIUS,
     );
+    this.rebuildDetailLines();
+    this.renderDirty = true;
   }
 
   private worldOutlinePositions(): number[] {
@@ -1728,8 +1793,8 @@ export class GlobeEngine {
     }
     if (this.riverBordersHidden === visible) return;
     this.riverBordersHidden = visible;
-    const worldCountries = this.worldLines?.getObjectByName("globe-world-countries") as LineSegments2 | undefined;
-    const midCountries = this.lowDetailLines?.getObjectByName("globe-countries") as LineSegments2 | undefined;
+    const worldCountries = this.worldLines?.getObjectByName("globe-world-countries") as LineSegments2 | THREE.LineSegments | undefined;
+    const midCountries = this.lowDetailLines?.getObjectByName("globe-countries") as LineSegments2 | THREE.LineSegments | undefined;
     if (worldCountries) this.replaceLinePositions(worldCountries, this.worldOutlinePositions());
     if (midCountries) this.replaceLinePositions(midCountries, this.midOutlinePositions());
     this.rebuildDetailLines();
@@ -1739,9 +1804,9 @@ export class GlobeEngine {
     const clipped = Boolean(this.coverageBounds());
     if (clipped === this.coarseClipped && this.worldLines) return;
     this.coarseClipped = clipped;
-    const worldCountries = this.worldLines?.getObjectByName("globe-world-countries") as LineSegments2 | undefined;
-    const worldRivers = this.worldLines?.getObjectByName("globe-world-rivers") as LineSegments2 | undefined;
-    const midCountries = this.lowDetailLines?.getObjectByName("globe-countries") as LineSegments2 | undefined;
+    const worldCountries = this.worldLines?.getObjectByName("globe-world-countries") as LineSegments2 | THREE.LineSegments | undefined;
+    const worldRivers = this.worldLines?.getObjectByName("globe-world-rivers") as LineSegments2 | THREE.LineSegments | undefined;
+    const midCountries = this.lowDetailLines?.getObjectByName("globe-countries") as LineSegments2 | THREE.LineSegments | undefined;
     if (worldCountries) this.replaceLinePositions(worldCountries, this.worldOutlinePositions());
     if (worldRivers) this.replaceLinePositions(worldRivers, this.worldRiverPositions());
     if (midCountries) this.replaceLinePositions(midCountries, this.midOutlinePositions());
@@ -1811,6 +1876,8 @@ export class GlobeEngine {
     countries.name = "globe-countries";
     layer.add(countries);
     this.midRiverAwayFromCruise = null;
+    this.midRiverJob += 1;
+    this.midRiverPending = false;
     this.lowDetailLines = layer;
     this.lowDetailLines.visible = false;
     this.scene.add(layer);
@@ -1818,19 +1885,41 @@ export class GlobeEngine {
     this.updateLevelOfDetail();
   }
 
+  private async prepareMidRivers(): Promise<void> {
+    if (this.midRiverAwayFromCruise || this.midRiverPending || this.midRiverSource.length === 0) return;
+    this.midRiverPending = true;
+    const job = ++this.midRiverJob;
+    const rivers = this.midRiverSource;
+    const route = this.tripRoute;
+    try {
+      const result = await this.workerCall<{ lines: LonLat[][] }>({ kind: "mid-rivers", rivers, route });
+      if (this.disposed || job !== this.midRiverJob) return;
+      this.midRiverAwayFromCruise = result.lines;
+    } catch {
+      if (this.disposed || job !== this.midRiverJob) return;
+      this.midRiverAwayFromCruise = midRiverLines(rivers, route, null);
+    } finally {
+      if (job === this.midRiverJob) this.midRiverPending = false;
+    }
+    this.midRiverOpenPositions = densifyPolylinePositions(this.midRiverAwayFromCruise, RIVER_RADIUS);
+    this.midRiverClipPositions = this.detailBounds
+      ? densifyPolylinePositions(clipLinesOutsideBounds(this.midRiverAwayFromCruise, this.detailBounds), RIVER_RADIUS)
+      : null;
+    this.refreshMidRivers();
+    this.renderDirty = true;
+  }
+
   private refreshMidRivers(): void {
     if (!this.lowDetailLines) return;
-    const previous = this.lowDetailLines.getObjectByName("globe-mid-rivers") as LineSegments2 | undefined;
+    const previous = this.lowDetailLines.getObjectByName("globe-mid-rivers") as LineSegments2 | THREE.LineSegments | undefined;
     if (this.midRiverSource.length === 0) {
       if (previous) previous.visible = false;
       return;
     }
     if (!this.midRiverAwayFromCruise) {
-      this.midRiverAwayFromCruise = midRiverLines(this.midRiverSource, this.tripRoute, null);
-      this.midRiverOpenPositions = densifyPolylinePositions(this.midRiverAwayFromCruise, RIVER_RADIUS);
-      this.midRiverClipPositions = this.detailBounds
-        ? densifyPolylinePositions(clipLinesOutsideBounds(this.midRiverAwayFromCruise, this.detailBounds), RIVER_RADIUS)
-        : null;
+      void this.prepareMidRivers();
+      if (previous) previous.visible = false;
+      return;
     }
     const positions = this.coverageBounds() ? this.midRiverClipPositions : this.midRiverOpenPositions;
     if (!positions || positions.length === 0) {
@@ -1890,7 +1979,27 @@ export class GlobeEngine {
     linewidth: number,
     opacity: number,
     renderOrder: number,
-  ): LineSegments2 {
+  ): LineSegments2 | THREE.LineSegments {
+    if (this.softwareRenderer && /swiftshader|software/i.test(this.rendererName)) {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute(
+        "position",
+        new THREE.Float32BufferAttribute(positions.length >= 6 ? positions : [0, 0, 0, 0, 0, 0.0001], 3),
+      );
+      const material = new THREE.LineBasicMaterial({
+        color,
+        transparent: true,
+        opacity,
+        depthWrite: false,
+      });
+      material.userData.baseWidth = linewidth;
+      material.userData.baseColor = color;
+      material.userData.baseOpacity = opacity;
+      this.outlineMaterials.push(material);
+      const lines = new THREE.LineSegments(geometry, material);
+      lines.renderOrder = renderOrder;
+      return lines;
+    }
     const geometry = new LineSegmentsGeometry();
     geometry.setPositions(positions.length >= 6 ? positions : [0, 0, 0, 0, 0, 0.0001]);
     const material = new LineMaterial({
@@ -2101,7 +2210,7 @@ export class GlobeEngine {
   private rebuildDetailLines(): void {
     if (!this.detailLayer || !this.detailTile) return;
     const replace = (name: string, positions: number[]) => {
-      const lines = this.detailLayer?.getObjectByName(name) as LineSegments2 | undefined;
+      const lines = this.detailLayer?.getObjectByName(name) as LineSegments2 | THREE.LineSegments | undefined;
       if (lines) this.replaceLinePositions(lines, positions);
     };
     replace("globe-detail-borders", this.outlineBuffer(`detail:${this.riversOnMap() ? 1 : 0}`));
@@ -2125,11 +2234,14 @@ export class GlobeEngine {
       layer.name = "globe-detail";
       this.detailTile = tile;
       this.detailBounds = tile.bbox;
-      this.precomputeDetailOutlines();
+      await this.prepareDetailOutlines();
+      if (this.disposed || this.activeDetailUrl !== url) return;
       this.precomputeWorldOutlines();
       this.precomputeMidOutlines();
       this.midRiverClipPositions = null;
       this.midRiverAwayFromCruise = null;
+    this.midRiverJob += 1;
+    this.midRiverPending = false;
       // Detail geometry extends past the tile bbox. Coarse lines resume outside
       // that box, so an unclipped detail stroke draws a second border beside them.
       const borders = this.buildFatSegments(
@@ -2290,7 +2402,10 @@ export class GlobeEngine {
       this.dashedMaterials.length > 0 ||
       Boolean(fading) ||
       this.measurementHold;
-    if (!force && !this.renderDirty && !animating) return;
+    if (!force && !this.renderDirty && !animating) {
+      this.emitMarkers();
+      return;
+    }
     this.dashClock += 0.0007;
     for (const material of this.dashedMaterials) {
       material.dashOffset = -this.dashClock;
@@ -2306,6 +2421,7 @@ export class GlobeEngine {
       this.slowFrames += 1;
       if (this.slowFrames >= 8) {
         this.softwareRenderer = true;
+        if (!/swiftshader|software/i.test(this.rendererName)) this.rendererName = `${this.rendererName} software`;
         this.canvas.dataset.softwareRenderer = "1";
         this.renderer.setPixelRatio(this.pixelRatio());
         this.resize();

@@ -127,7 +127,16 @@ for (const width of widths) {
     await setImagery(page, imagery);
 
     const idle = await record(page, async () => {
-      await page.waitForTimeout(1000);
+      // Idle no longer redraws a still globe. Sample drawn frames so the
+      // drag and zoom ratios still compare against the cost of a render.
+      await page.evaluate(async () => {
+        const canvas = document.querySelector("canvas");
+        const start = performance.now();
+        while (performance.now() - start < 1000) {
+          canvas?.globeSurface?.drawFrame?.();
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+        }
+      });
     });
     // Headless software GL idle frames land on 66.7 or 83.3 ms. The idle p95
     // is the frame time this run actually sustains while the globe is still.
