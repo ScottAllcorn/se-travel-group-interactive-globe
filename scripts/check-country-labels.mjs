@@ -866,6 +866,23 @@ async function readWorldLabels(page, limbProbe = null) {
   }, limbProbe);
 }
 
+async function settleRenderedFrame(page) {
+  await page.evaluate(async () => {
+    const canvas = document.querySelector("canvas");
+    canvas?.globeSurface?.drawFrame?.();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  await page.waitForFunction(() => {
+    const labels = [...document.querySelectorAll(".country-label")].map((node) => {
+      const box = node.getBoundingClientRect();
+      return `${node.getAttribute("data-country")}:${box.left.toFixed(1)}:${box.top.toFixed(1)}:${getComputedStyle(node).opacity}`;
+    }).join("|");
+    const previous = window.__countryLabelSettle;
+    window.__countryLabelSettle = labels;
+    return Boolean(previous) && previous === labels;
+  }, null, { timeout: 4000 }).catch(() => {});
+}
+
 async function dragGlobe(page, dx) {
   const box = await page.locator("canvas").boundingBox();
   const y = box.y + box.height * 0.48;
@@ -923,7 +940,7 @@ async function checkDesktopMidBorders() {
     await page.mouse.wheel(0, delta);
     await page.waitForTimeout(180);
   }
-  await page.waitForTimeout(300);
+  await settleRenderedFrame(page);
   const span = await page.evaluate(() => Number(document.querySelector("canvas").dataset.viewSpanKm || "0"));
   const labels = await page.evaluate(() =>
     [...document.querySelectorAll(".country-label")]
@@ -1048,7 +1065,7 @@ async function checkDesktopWorldLabels() {
       await dragGlobe(page, -140);
     }
   }
-  await page.waitForTimeout(300);
+  await settleRenderedFrame(page);
   // World-view names stay on their anchors. A name that overlaps the route or
   // the cluster marker fades under it. A clear route-country name still shows.
   const labels = await page.evaluate(() =>
