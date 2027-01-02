@@ -1,3 +1,4 @@
+import { capitalisedUsername } from "./greeting";
 import { randomToken, sha256Hex, verifyPassword } from "./passwords";
 import type { SqlDb } from "./sql";
 
@@ -14,6 +15,7 @@ export type SessionUser = {
   role: Role;
   customerId: string | null;
   customerName: string | null;
+  displayName: string | null;
 };
 
 type UserRow = {
@@ -183,10 +185,11 @@ export async function getSessionUser(
     role: Role;
     customer_id: string | null;
     display_name: string | null;
+    user_display_name: string | null;
     active: number | boolean;
     expires_at: string;
   }>(
-    `select u.id, u.username, u.role, u.customer_id, u.active, c.display_name, s.expires_at
+    `select u.id, u.username, u.role, u.customer_id, u.active, u.display_name as user_display_name, c.display_name, s.expires_at
        from sessions s
        join users u on u.id = s.user_id
        left join customers c on c.id = u.customer_id
@@ -205,6 +208,8 @@ export async function getSessionUser(
     role: row.role,
     customerId: row.customer_id,
     customerName: row.display_name,
+    displayName:
+      row.user_display_name?.trim() || capitalisedUsername(row.username),
   };
 }
 

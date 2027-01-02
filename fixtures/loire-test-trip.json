@@ -1,0 +1,38 @@
+{
+  "id": "00000000-0000-4000-8000-00000000f001",
+  "customerId": "00000000-0000-4000-8000-000000000001",
+  "title": "Test: Loire River, Nantes To Tours",
+  "footnote": "Test fixture only. Not a live itinerary.",
+  "stops": [
+    {
+      "id": "00000000-0000-4000-8000-00000000f101",
+      "kind": "port",
+      "name": "Nantes",
+      "country": "France",
+      "daysLabel": "Day 1",
+      "lon": -1.5532,
+      "lat": 47.2114,
+      "sortOrder": 1
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000f102",
+      "kind": "port",
+      "name": "Angers",
+      "country": "France",
+      "daysLabel": "Day 2",
+      "lon": -0.5516,
+      "lat": 47.4716,
+      "sortOrder": 2
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000f103",
+      "kind": "port",
+      "name": "Tours",
+      "country": "France",
+      "daysLabel": "Day 3",
+      "lon": 0.6848,
+      "lat": 47.3936,
+      "sortOrder": 3
+    }
+  ]
+}

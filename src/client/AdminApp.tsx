@@ -15,6 +15,9 @@ export function AdminApp({ username }: { username: string }) {
   const [error, setError] = useState<string | null>(null);
   const [oncePassword, setOncePassword] = useState<string | null>(null);
   const [generate, setGenerate] = useState(true);
+  const [samplePresent, setSamplePresent] = useState(false);
+  const [confirmSample, setConfirmSample] = useState(false);
+  const [sampleNotice, setSampleNotice] = useState<string | null>(null);
 
   async function refresh() {
     const response = await fetch("/api/admin/users", { cache: "no-store" });
@@ -34,8 +37,16 @@ export function AdminApp({ username }: { username: string }) {
     setCustomers(data.customers);
   }
 
+  async function refreshSample() {
+    const response = await fetch("/api/admin/sample-data", { cache: "no-store" });
+    if (!response.ok) return;
+    const data = (await response.json()) as { present: boolean };
+    setSamplePresent(data.present);
+  }
+
   useEffect(() => {
     void refresh();
+    void refreshSample();
   }, []);
 
   async function post(body: Record<string, unknown>) {
@@ -116,6 +127,67 @@ export function AdminApp({ username }: { username: string }) {
             {error}
           </p>
         ) : null}
+        {sampleNotice ? (
+          <p className="notice" role="status">
+            {sampleNotice}
+          </p>
+        ) : null}
+
+        <section className="panel sample-panel">
+          <h2>Sample Data</h2>
+          <p>
+            {samplePresent
+              ? "Sample trip data is loaded for the demo customer."
+              : "No sample trip data is loaded."}
+          </p>
+          {confirmSample ? (
+            <div className="row-actions">
+              <button
+                className="gold-button sample-remove"
+                type="button"
+                onClick={() => {
+                  void (async () => {
+                    setError(null);
+                    const response = await fetch("/api/admin/sample-data", {
+                      method: "POST",
+                      headers: { "content-type": "application/json" },
+                      body: JSON.stringify({ action: "remove", confirm: true }),
+                    });
+                    const data = (await response.json()) as { error?: string };
+                    if (!response.ok) {
+                      setError(data.error ?? "Sample data could not be removed.");
+                      return;
+                    }
+                    setConfirmSample(false);
+                    setSamplePresent(false);
+                    setSampleNotice("Sample data removed.");
+                  })();
+                }}
+              >
+                Confirm Remove Sample Data
+              </button>
+              <button
+                className="ghost-button"
+                type="button"
+                onClick={() => setConfirmSample(false)}
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              className="ghost-button"
+              type="button"
+              disabled={!samplePresent}
+              onClick={() => {
+                setSampleNotice(null);
+                setConfirmSample(true);
+              }}
+            >
+              Remove Sample Data
+            </button>
+          )}
+        </section>
 
         <div className="admin-grid">
           <section className="panel">
@@ -127,7 +199,7 @@ export function AdminApp({ username }: { username: string }) {
               </div>
               <div className="field">
                 <label htmlFor="displayName">Display name</label>
-                <input id="displayName" name="displayName" required />
+                <input id="displayName" name="displayName" />
               </div>
               <div className="field">
                 <label htmlFor="customerId">Customer</label>

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 
 export const GLOBE_RADIUS = 1;
-const LINE_RADIUS = 1.0035;
+export const LINE_RADIUS = 1.0035;
 const MAX_LON_JUMP = 40;
 
 type Position = [number, number] | [number, number, number];
@@ -25,6 +25,16 @@ export type CountryCollection = {
   type: "FeatureCollection";
   features: CountryFeature[];
 };
+
+export function vectorToLonLat(point: THREE.Vector3): { lon: number; lat: number } {
+  const radius = point.length() || 1;
+  const lat = 90 - THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(point.y / radius, -1, 1)));
+  const theta = Math.atan2(point.z, -point.x);
+  let lon = THREE.MathUtils.radToDeg(theta) - 180;
+  if (lon < -180) lon += 360;
+  if (lon > 180) lon -= 360;
+  return { lon, lat };
+}
 
 export function lonLatToVector3(
   lon: number,
@@ -114,6 +124,78 @@ export function buildCountryOutlineGeometry(
     new THREE.Float32BufferAttribute(positions, 3),
   );
   return geometry;
+}
+
+export type LonLat = [number, number];
+
+export type RiverCollection = {
+  lines: LonLat[][];
+};
+
+export type DetailTile = {
+  bbox: [number, number, number, number];
+  coastlines: LonLat[][];
+  borders: LonLat[][];
+  rivers: LonLat[][];
+  riverExtensions?: {
+    west: LonLat[];
+    south: LonLat[];
+  };
+};
+
+export function outlinePositionsFromLines(
+  lines: LonLat[][],
+  radius = LINE_RADIUS,
+): number[] {
+  const positions: number[] = [];
+  for (const line of lines) {
+    appendRing(positions, line, radius);
+  }
+  return positions;
+}
+
+export function densifyPolylinePositions(
+  lines: LonLat[][],
+  radius: number,
+  maxAngle = 0.0035,
+): number[] {
+  const positions: number[] = [];
+  const start = new THREE.Vector3();
+  const end = new THREE.Vector3();
+  const point = new THREE.Vector3();
+  const previous = new THREE.Vector3();
+
+  // Each part is a separate strip. The last point of one part is never joined
+  // to the first point of the next.
+  for (const line of lines) {
+    if (line.length < 2) continue;
+    for (let i = 0; i < line.length - 1; i += 1) {
+      const [lonA, latA] = line[i];
+      const [lonB, latB] = line[i + 1];
+      if (Math.abs(lonB - lonA) > MAX_LON_JUMP) continue;
+      lonLatToVector3(lonA, latA, radius, start);
+      lonLatToVector3(lonB, latB, radius, end);
+      const angle = start.angleTo(end);
+      const steps = Number.isFinite(angle) ? Math.min(2048, Math.max(1, Math.ceil(angle / maxAngle))) : 1;
+      previous.copy(start);
+      for (let step = 1; step <= steps; step += 1) {
+        point.copy(start).lerp(end, step / steps).normalize().multiplyScalar(radius);
+        pushSegment(positions, previous, point);
+        previous.copy(point);
+      }
+    }
+  }
+
+  return positions;
+}
+
+export function segmentPositionsFromGeometry(geometry: THREE.BufferGeometry): number[] {
+  const attribute = geometry.getAttribute("position");
+  const positions: number[] = [];
+  for (let i = 0; i < attribute.count; i += 1) {
+    positions.push(attribute.getX(i), attribute.getY(i), attribute.getZ(i));
+  }
+  return positions;
 }
 
 export function buildGraticuleGeometry(

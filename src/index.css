@@ -37,6 +37,7 @@ button {
   position: relative;
   width: 100%;
   height: 100%;
+  overflow: hidden;
   background:
     radial-gradient(circle at 50% 46%, rgba(243, 168, 79, 0.045), transparent 42%),
     var(--bg);
@@ -98,10 +99,12 @@ button {
 .control-dock {
   position: absolute;
   left: 50%;
-  bottom: 28px;
-  z-index: 2;
+  bottom: 40px;
+  z-index: 5;
   display: flex;
-  gap: 10px;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
   transform: translateX(-50%);
 }
 
@@ -122,19 +125,55 @@ button {
   pointer-events: none;
 }
 
+.session-user.session-greeting {
+  color: #ffffff;
+  font-family: "Josefin Sans", "Manrope", sans-serif;
+  letter-spacing: 0.04em;
+  text-transform: none;
+}
+
+.session-greeting-line,
+.session-greeting-tagline {
+  margin: 0;
+  text-transform: none;
+  letter-spacing: 0.04em;
+  text-shadow:
+    0 0 8px rgba(8, 8, 8, 0.95),
+    0 1px 2px rgba(8, 8, 8, 0.9);
+}
+
+.session-greeting-line {
+  color: #f3a84f;
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.session-greeting-tagline {
+  margin-top: 2px;
+  color: #f3a84f;
+  font-size: 14px;
+  font-style: italic;
+  font-weight: 400;
+  text-transform: none;
+}
+
 .control-button {
   appearance: none;
   border: 1px solid var(--line);
   background: rgba(14, 14, 14, 0.82);
   color: var(--text);
-  padding: 10px 16px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 10px 14px;
   border-radius: 999px;
   font-size: 12px;
   font-weight: 500;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   text-decoration: none;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
   backdrop-filter: blur(10px);
   transition:
     border-color 160ms ease,
@@ -155,6 +194,45 @@ button {
   color: var(--gold);
 }
 
+.preview-customer {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  white-space: nowrap;
+  gap: 8px;
+  padding: 6px 10px 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(14, 14, 14, 0.82);
+  color: var(--text);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  backdrop-filter: blur(10px);
+}
+
+.preview-customer span {
+  color: var(--gold);
+  white-space: nowrap;
+}
+
+.preview-customer select {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  max-width: 160px;
+  cursor: pointer;
+}
+
+.preview-customer select:focus-visible {
+  outline: none;
+  color: var(--gold);
+}
+
 .interaction-hint,
 .phase-note {
   position: absolute;
@@ -169,13 +247,535 @@ button {
 
 .interaction-hint {
   left: 28px;
-  bottom: 32px;
+  bottom: 88px;
+  z-index: 4;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(8, 8, 8, 0.85);
+}
+
+.satellite-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 88px;
+  z-index: 4;
+  margin: 0;
+  padding: 7px 12px;
+  border: 1px solid rgba(243, 168, 79, 0.45);
+  border-radius: 8px;
+  background: rgba(8, 8, 8, 0.88);
+  color: #f3a84f;
+  font-family: "Josefin Sans", "Manrope", sans-serif;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.map-attribution {
+  position: absolute;
+  left: 28px;
+  bottom: 8px;
+  z-index: 4;
+  max-width: min(720px, calc(100% - 56px));
+  margin: 0;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(8, 8, 8, 0.78);
+  color: #f4f1ea;
+  font-size: 11px;
+  line-height: 1.35;
+  pointer-events: none;
 }
 
 .phase-note {
   right: 28px;
   bottom: 32px;
   color: var(--muted);
+}
+
+.sample-badge {
+  position: absolute;
+  top: calc(100vw * 300 / 2400 + 12px);
+  right: 28px;
+  z-index: 3;
+  padding: 6px 12px;
+  border: 1px solid rgba(243, 168, 79, 0.7);
+  border-radius: 999px;
+  background: rgba(8, 8, 8, 0.82);
+  color: var(--gold);
+  font-family: "Josefin Sans", "Manrope", sans-serif;
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+.trip-footnote {
+  position: absolute;
+  right: 28px;
+  bottom: 88px;
+  z-index: 4;
+  max-width: min(60ch, calc(100% - 56px));
+  margin: 0;
+  color: #d4d4d4;
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: left;
+  text-wrap: balance;
+  pointer-events: none;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(8, 8, 8, 0.85);
+}
+
+.route-legend {
+  position: absolute;
+  left: 28px;
+  bottom: 128px;
+  z-index: 3;
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid rgba(243, 168, 79, 0.45);
+  background: rgba(8, 8, 8, 0.82);
+  color: #ffffff;
+  font-family: "Josefin Sans", "Manrope", sans-serif;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  pointer-events: none;
+}
+
+.legend-route,
+.legend-scenic {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.legend-route::before,
+.legend-scenic::before {
+  content: "";
+  width: 28px;
+  height: 0;
+  border-top: 3px solid #f3a84f;
+  box-shadow: 0 0 8px rgba(243, 168, 79, 0.7);
+}
+
+.legend-scenic::before {
+  width: 42px;
+  height: 2px;
+  border: 0;
+  background: repeating-linear-gradient(
+    to right,
+    #fff4d2 0 6px,
+    transparent 6px 12px
+  );
+  box-shadow: 0 0 8px rgba(255, 244, 210, 0.8);
+}
+
+.flag-layer {
+  position: absolute;
+  inset: 0;
+  /* Above the trip footnote and other map chrome. Those panels are translucent,
+     and a pole base underneath them reads as detached from the route. */
+  z-index: 5;
+  pointer-events: none;
+}
+
+.flag-leaders {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.flag-pin-button,
+.flag-label-button {
+  position: absolute;
+  border: 0;
+  background: transparent;
+  color: #ffffff;
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.flag-pin-button {
+  width: 0;
+  height: 0;
+  padding: 0;
+  transform: none;
+  z-index: 4;
+  pointer-events: none;
+  overflow: visible;
+  transition: opacity 180ms ease;
+}
+
+.flag-cluster {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  margin-left: -22px;
+  margin-top: -44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  z-index: 5;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: opacity 180ms ease;
+}
+
+.flag-cluster-pin {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 2px;
+  height: 14px;
+  background: #f3a84f;
+  transform: translate(-50%, 0);
+  box-shadow: 0 0 0 0.5px rgba(8, 8, 8, 0.7);
+}
+
+.flag-cluster-badge {
+  position: absolute;
+  left: 50%;
+  top: 6px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #f3a84f;
+  color: #080808;
+  font-family: "Josefin Sans", "Manrope", sans-serif;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  transform: translate(-50%, 0);
+  box-shadow: 0 0 0 1px rgba(8, 8, 8, 0.45);
+}
+
+.flag-cluster-name {
+  position: absolute;
+  left: calc(50% + 12px);
+  top: 4px;
+  padding: 2px 6px;
+  border: 1px solid #f3a84f;
+  border-radius: 3px;
+  background: #080808;
+  color: #ffffff;
+  font-family: "Josefin Sans", "Manrope", sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.flag-pin-button.is-scenic {
+  width: 0;
+  height: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.flag-mast {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 18px;
+  height: 22px;
+  transform: translate(-50%, -100%) rotate(10deg);
+  transform-origin: 50% 100%;
+  pointer-events: none;
+}
+
+.flag-pin-button.is-scenic .flag-mast {
+  height: 30px;
+}
+
+.flag-pole {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 1.5px;
+  height: 18px;
+  background: #f3a84f;
+  transform: translateX(-50%);
+  box-shadow: 0 0 0 0.5px rgba(8, 8, 8, 0.55);
+  pointer-events: auto;
+}
+
+.flag-cloth {
+  position: absolute;
+  top: 1px;
+  left: calc(50% + 0.5px);
+  width: 12px;
+  height: 8px;
+  background: #f3a84f;
+  clip-path: polygon(0 0, 100% 18%, 100% 82%, 0 100%);
+  box-shadow: 0 0 0 1px rgba(8, 8, 8, 0.35);
+  pointer-events: auto;
+}
+
+.flag-pin-button.is-flip .flag-cloth {
+  left: auto;
+  right: calc(50% + 0.5px);
+  clip-path: polygon(0 18%, 100% 0, 100% 100%, 0 82%);
+}
+
+.flag-pin-button.is-scenic .flag-pole {
+  height: 25px;
+  background: #fff4d2;
+}
+
+.flag-pin-button.is-scenic .flag-cloth {
+  background: #fff4d2;
+}
+
+.flag-pin-button.is-scenic .flag-cloth {
+  box-shadow: 0 0 6px rgba(255, 244, 210, 0.7);
+}
+
+.flag-name,
+.flag-label-button {
+  position: absolute;
+  left: 13px;
+  top: -22px;
+  max-width: 132px;
+  padding: 2px 6px;
+  border: 1px solid #f3a84f;
+  border-radius: 3px;
+  background: #080808;
+  color: #ffffff;
+  font-family: "Josefin Sans", "Manrope", sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  z-index: 6;
+  pointer-events: auto;
+}
+
+.flag-name.is-scenic,
+.flag-label-button.is-scenic {
+  border-color: #fff4d2;
+  color: #ffffff;
+}
+
+.vacation-cta {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  z-index: 4;
+  transform: translate(-50%, -50%);
+  appearance: none;
+  border: 1px solid #f3a84f;
+  background: #f3a84f;
+  color: #080808;
+  padding: 14px 22px;
+  border-radius: 999px;
+  font-family: "Josefin Sans", "Manrope", sans-serif;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.vacation-cta:hover,
+.vacation-cta:focus-visible {
+  background: #ffffff;
+  border-color: #ffffff;
+}
+
+.country-measure {
+  position: absolute;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.country-measure span {
+  display: inline-block;
+  font-family: "Josefin Sans", "Manrope", sans-serif;
+  font-weight: 500;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.app-shell.is-imagery .country-label {
+  color: #ffffff;
+  padding: 2px 5px;
+  border-radius: 3px;
+  background: rgba(8, 8, 8, 0.78);
+  text-shadow:
+    0 0 2px rgba(8, 8, 8, 1),
+    0 0 4px rgba(8, 8, 8, 1),
+    0 0 8px rgba(8, 8, 8, 1),
+    0 1px 3px rgba(8, 8, 8, 1),
+    0 0 16px rgba(8, 8, 8, 0.96);
+}
+
+.app-shell.is-imagery .flag-name,
+.app-shell.is-imagery .flag-cluster-name {
+  border-color: #ffffff;
+}
+
+.country-label {
+  position: absolute;
+  z-index: 1;
+  transform: translate(-50%, -50%);
+  color: #f3a84f;
+  font-family: "Josefin Sans", "Manrope", sans-serif;
+  font-weight: 500;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: none;
+  transition: opacity 150ms ease;
+  text-shadow:
+    0 0 6px rgba(8, 8, 8, 0.95),
+    0 0 12px rgba(8, 8, 8, 0.9);
+}
+
+.country-label.is-edge-hidden {
+  transition: none;
+}
+
+.country-label.is-neighbor {
+  font-weight: 400;
+}
+
+.stop-sheet-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(8, 8, 8, 0.42);
+}
+
+.stop-sheet {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(460px, 100%);
+  max-height: min(86vh, 760px);
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid rgba(243, 168, 79, 0.45);
+  background: #080808;
+  color: #ffffff;
+  font-family: "Josefin Sans", "Manrope", sans-serif;
+}
+
+.stop-sheet-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  flex: 0 0 auto;
+  padding: 28px 24px 12px;
+  background: #080808;
+  border-bottom: 1px solid rgba(243, 168, 79, 0.22);
+}
+
+.stop-sheet-body {
+  flex: 1 1 auto;
+  overflow: auto;
+  padding: 8px 24px 22px;
+}
+
+.stop-sheet-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  border: 1px solid rgba(243, 168, 79, 0.55);
+  background: transparent;
+  color: #f3a84f;
+  padding: 6px 10px;
+  font: inherit;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.stop-sheet-kicker {
+  margin: 0 28px 8px 0;
+  color: #f3a84f;
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.stop-sheet h2,
+.stop-sheet h3,
+.stop-sheet h4 {
+  margin: 0 0 10px;
+  color: #ffffff;
+  font-family: "Josefin Sans", "Manrope", sans-serif;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+
+.stop-sheet h2 {
+  font-size: 28px;
+  color: #f3a84f;
+}
+
+.stop-sheet h3 {
+  margin-top: 18px;
+  color: #f3a84f;
+  font-size: 18px;
+}
+
+.stop-sheet-body > section:first-child h3 {
+  margin-top: 8px;
+}
+
+.stop-sheet h4 {
+  font-size: 15px;
+}
+
+.stop-sheet p,
+.stop-sheet li {
+  margin: 0 0 10px;
+  color: #ffffff;
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.stop-sheet ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.industry-list {
+  margin: 0 0 8px;
+}
+
+.industry-source {
+  color: #d4d4d4;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.stop-sources {
+  margin-top: 16px;
+  color: #a3a3a3;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.stop-sources a {
+  color: #f3a84f;
 }
 
 .status-veil {
@@ -198,23 +798,122 @@ button {
   pointer-events: auto;
 }
 
+@media (max-width: 1280px) {
+  .app-header h1 {
+    right: 16px;
+    max-width: min(38vw, 240px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 14px;
+  }
+
+  .control-dock {
+    left: 12px;
+    right: 12px;
+    bottom: 14px;
+    width: auto;
+    max-width: calc(100% - 24px);
+    transform: none;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .route-legend {
+    left: 16px;
+    bottom: 128px;
+  }
+
+  .interaction-hint,
+  .satellite-hint {
+    left: 50%;
+    right: auto;
+    bottom: 118px;
+    transform: translateX(-50%);
+    max-width: calc(100% - 32px);
+  }
+
+  .trip-footnote {
+    left: 16px;
+    right: auto;
+    bottom: 68px;
+    max-width: min(60ch, calc(100% - 32px));
+    text-align: left;
+    text-wrap: balance;
+  }
+}
+
+@media (max-width: 1024px) and (max-height: 640px) and (min-width: 761px) {
+  .map-attribution {
+    left: 16px;
+    bottom: 66px;
+    z-index: 6;
+  }
+
+  .trip-footnote {
+    bottom: 98px;
+  }
+
+  .interaction-hint {
+    left: 16px;
+    right: auto;
+    top: calc(100vw * 300 / 2400 + 56px);
+    bottom: auto;
+    transform: none;
+  }
+
+  .interaction-hint.is-dismissed {
+    opacity: 0;
+  }
+}
+
 @media (max-width: 760px) {
   .app-header h1 {
     position: static;
     display: block;
     height: auto;
+    max-width: calc(100% - 84px);
     padding: 10px 16px 8px;
     white-space: normal;
+  }
+
+  .session-user {
+    top: calc(100vw * 300 / 2400 + 12px);
+    left: auto;
+    right: 16px;
   }
 
   .globe-stage {
     top: calc(100vw * 300 / 2400 + 52px);
   }
 
+  .sample-badge {
+    top: calc(100vw * 300 / 2400 + 60px);
+    right: 16px;
+  }
+
   .control-dock {
-    bottom: 54px;
-    width: calc(100% - 32px);
+    bottom: 118px;
+    width: calc(100% - 24px);
     justify-content: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    z-index: 5;
+  }
+
+  .control-button {
+    min-height: 44px;
+    padding: 8px 10px;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+  }
+
+  .preview-customer {
+    padding: 6px 8px 6px 10px;
+    font-size: 10px;
+  }
+
+  .preview-customer select {
+    max-width: 120px;
   }
 
   .interaction-hint,
@@ -231,5 +930,406 @@ button {
 
   .phase-note {
     bottom: 12px;
+  }
+
+  .interaction-hint {
+    display: none;
+  }
+
+  .satellite-hint {
+    left: 50%;
+    right: auto;
+    bottom: 228px;
+    transform: translateX(-50%);
+    max-width: calc(100% - 32px);
+    text-align: center;
+  }
+
+  .map-attribution {
+    left: 12px;
+    right: 12px;
+    bottom: 6px;
+    max-width: none;
+    text-align: center;
+    font-size: 10px;
+    line-height: 1.3;
+  }
+
+  .trip-footnote {
+    left: 16px;
+    right: auto;
+    bottom: 56px;
+    max-width: min(60ch, calc(100% - 32px));
+    text-align: left;
+    text-wrap: balance;
+    padding: 8px 12px;
+    border: 0;
+    background: rgba(8, 8, 8, 0.85);
+  }
+
+  .route-legend {
+    left: 16px;
+    bottom: 292px;
+  }
+
+  .flag-label-button {
+    max-width: 148px;
+    font-size: 11px;
+    white-space: nowrap;
+    line-height: 1.2;
+  }
+
+  .country-label {
+    letter-spacing: 0.04em;
+  }
+
+  .stop-sheet-backdrop {
+    place-items: end center;
+    padding: 0;
+  }
+
+  .stop-sheet {
+    width: 100%;
+    max-height: min(78vh, 640px);
+    border-right: 0;
+    border-bottom: 0;
+    border-left: 0;
+    border-radius: 18px 18px 0 0;
+  }
+
+  .stop-sheet-header {
+    padding: 22px 20px 12px;
+  }
+
+  .stop-sheet-body {
+    padding: 8px 20px 28px;
+  }
+}
+
+@media (max-width: 600px), ((pointer: coarse) and (max-width: 700px)) {
+  .app-shell.is-phone {
+    --phone-header: calc(56px + env(safe-area-inset-top, 0px));
+    --phone-fab: 46px;
+    --phone-safe-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .app-shell.is-phone .globe-stage {
+    top: var(--phone-header);
+    right: 0;
+    bottom: 0;
+    left: 0;
+  }
+
+  .app-shell.is-phone .phone-header {
+    height: var(--phone-header);
+    padding: env(safe-area-inset-top, 0px) max(12px, env(safe-area-inset-right, 0px)) 0 max(12px, env(safe-area-inset-left, 0px));
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    background: #080808;
+    border-bottom: 1px solid rgba(243, 168, 79, 0.45);
+    pointer-events: none;
+  }
+
+  .app-shell.is-phone .phone-lockup {
+    height: 40px;
+    width: 112px;
+    flex: 0 0 auto;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+  }
+
+  .app-shell.is-phone .phone-greeting {
+    min-width: 0;
+    flex: 1 1 auto;
+    text-align: right;
+  }
+
+  .app-shell.is-phone .phone-greeting-line,
+  .app-shell.is-phone .phone-greeting-sub {
+    margin: 0;
+    color: #f3a84f;
+    font-family: "Josefin Sans", "Manrope", sans-serif;
+    text-transform: none;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .app-shell.is-phone .phone-greeting-line {
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.2;
+  }
+
+  .app-shell.is-phone .phone-greeting-sub {
+    margin-top: 2px;
+    font-size: 10.5px;
+    font-style: italic;
+    font-weight: 400;
+    line-height: 1.2;
+    color: #f3a84f;
+    text-transform: none;
+  }
+
+  .app-shell.is-phone .phone-lockup picture,
+  .app-shell.is-phone .phone-header .page-banner {
+    display: block;
+    width: auto;
+    height: 50px;
+    max-width: none;
+    margin: -4px 0 0 -6px;
+  }
+
+  .app-shell.is-phone .phone-fab {
+    position: absolute;
+    z-index: 6;
+    width: var(--phone-fab);
+    height: var(--phone-fab);
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+    border: 1px solid #f3a84f;
+    border-radius: 50%;
+    background: rgba(8, 8, 8, 0.88);
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    bottom: calc(20px + var(--phone-safe-bottom));
+  }
+
+  .app-shell.is-phone .phone-fab-info {
+    left: calc(16px + env(safe-area-inset-left, 0px));
+    font-family: "Josefin Sans", "Manrope", sans-serif;
+    font-size: 24px;
+    font-weight: 400;
+    line-height: 1;
+  }
+
+  .app-shell.is-phone .phone-fab-menu {
+    right: calc(16px + env(safe-area-inset-right, 0px));
+  }
+
+  .app-shell.is-phone .phone-fab-menu.is-open {
+    border-color: #ffffff;
+    font-size: 26px;
+    line-height: 1;
+  }
+
+  .app-shell.is-phone .phone-menu {
+    position: absolute;
+    right: calc(16px + env(safe-area-inset-right, 0px));
+    bottom: calc(78px + var(--phone-safe-bottom));
+    z-index: 7;
+    width: min(236px, calc(100% - 32px));
+    padding: 6px 0;
+    border: 1px solid #f3a84f;
+    border-radius: 14px;
+    background: rgba(8, 8, 8, 0.95);
+    font-family: "Josefin Sans", "Manrope", sans-serif;
+  }
+
+  .app-shell.is-phone .phone-menu button,
+  .app-shell.is-phone .phone-menu a,
+  .app-shell.is-phone .phone-menu-preview {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 44px;
+    margin: 0;
+    padding: 12px 18px;
+    border: 0;
+    border-top: 1px solid rgba(243, 168, 79, 0.22);
+    background: transparent;
+    color: #ffffff;
+    font: inherit;
+    font-size: 16px;
+    letter-spacing: 0.04em;
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+  }
+
+  .app-shell.is-phone .phone-menu > :first-child,
+  .app-shell.is-phone .phone-menu > button:first-child {
+    border-top: 0;
+  }
+
+  .app-shell.is-phone .phone-menu form {
+    margin: 0;
+  }
+
+  .app-shell.is-phone .phone-menu-preview {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .app-shell.is-phone .phone-menu-preview span {
+    color: #f3a84f;
+    font-size: 12px;
+  }
+
+  .app-shell.is-phone .phone-menu-preview select {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: #ffffff;
+    font: inherit;
+  }
+
+  .app-shell.is-phone .phone-toast {
+    position: absolute;
+    left: 50%;
+    bottom: calc(118px + var(--phone-safe-bottom));
+    z-index: 6;
+    margin: 0;
+    padding: 10px 18px;
+    border: 1px solid rgba(243, 168, 79, 0.7);
+    border-radius: 22px;
+    background: rgba(8, 8, 8, 0.86);
+    color: #ffffff;
+    font-family: "Josefin Sans", "Manrope", sans-serif;
+    font-size: 14px;
+    font-weight: 400;
+    letter-spacing: 0.04em;
+    text-align: center;
+    white-space: nowrap;
+    transform: translateX(-50%);
+    pointer-events: none;
+    animation: phone-toast-fade 3s ease forwards;
+  }
+
+  .app-shell.is-phone .map-attribution.is-phone {
+    left: calc(70px + env(safe-area-inset-left, 0px));
+    right: calc(70px + env(safe-area-inset-right, 0px));
+    bottom: calc(10px + var(--phone-safe-bottom));
+    max-width: none;
+    padding: 0;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.55);
+    font-family: "Josefin Sans", "Manrope", sans-serif;
+    font-size: 9px;
+    line-height: 1.25;
+    text-align: center;
+  }
+
+  .app-shell.is-phone .vacation-cta {
+    top: 48%;
+  }
+
+  .app-shell.is-phone .map-info-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 8;
+    background: rgba(8, 8, 8, 0.28);
+  }
+
+  .app-shell.is-phone .map-info-sheet {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    max-height: min(58vh, 480px);
+    overflow: auto;
+    padding: 12px 28px calc(28px + var(--phone-safe-bottom));
+    border-top: 1px solid #f3a84f;
+    border-radius: 26px 26px 0 0;
+    background: #080808;
+    color: #ffffff;
+    font-family: "Josefin Sans", "Manrope", sans-serif;
+  }
+
+  .app-shell.is-phone .map-info-grab {
+    width: 40px;
+    height: 4px;
+    margin: 0 auto 16px;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.35);
+  }
+
+  .app-shell.is-phone .map-info-sheet h2 {
+    margin: 0 0 8px;
+    color: #ffffff;
+    font-size: 22px;
+    font-weight: 400;
+    letter-spacing: 0.08em;
+    text-align: center;
+  }
+
+  .app-shell.is-phone .map-info-sample {
+    margin: 0 0 14px;
+    color: #f3a84f;
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    text-align: center;
+  }
+
+  .app-shell.is-phone .map-info-kicker {
+    margin: 0 0 10px;
+    color: #f3a84f;
+    font-size: 12px;
+    letter-spacing: 0.08em;
+  }
+
+  .app-shell.is-phone .map-info-legend {
+    display: grid;
+    gap: 8px;
+    margin-bottom: 16px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid rgba(243, 168, 79, 0.28);
+  }
+
+  .app-shell.is-phone .map-info-disclaimer {
+    margin: 0 0 16px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid rgba(243, 168, 79, 0.28);
+    color: rgba(255, 255, 255, 0.86);
+    font-size: 14px;
+    line-height: 1.5;
+  }
+
+  .app-shell.is-phone .map-info-credits p {
+    margin: 0 0 8px;
+    color: rgba(255, 255, 255, 0.7);
+    font-size: 13px;
+    line-height: 1.4;
+  }
+
+  .app-shell.is-phone .map-info-close {
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    margin-top: 8px;
+    border: 1px solid rgba(243, 168, 79, 0.55);
+    background: transparent;
+    color: #f3a84f;
+    font: inherit;
+    letter-spacing: 0.06em;
+    cursor: pointer;
+  }
+
+  .app-shell.is-phone .stop-sheet-backdrop {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .app-shell.is-phone .flag-name {
+    font-family: "Josefin Sans", "Manrope", sans-serif;
+  }
+}
+
+@keyframes phone-toast-fade {
+  0%,
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
   }
 }

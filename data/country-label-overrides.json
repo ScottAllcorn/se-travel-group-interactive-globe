@@ -1,0 +1,26 @@
+{
+  "Slovakia": {
+    "lon": 18.688736097142854,
+    "lat": 48.57469923428571
+  },
+  "Austria": {
+    "phoneLon": 14.96,
+    "phoneLat": 47.68
+  },
+  "Hungary": {
+    "phoneLon": 19.35,
+    "phoneLat": 46.8
+  },
+  "Italy": {
+    "lon": 9.581,
+    "lat": 44.911
+  },
+  "Poland": {
+    "lon": 19.134,
+    "lat": 51.551
+  },
+  "Romania": {
+    "lon": 24.971,
+    "lat": 45.384
+  }
+}
