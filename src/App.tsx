@@ -1031,15 +1031,45 @@ export function App({
   }, [role, previewCustomerId]);
 
   const trip = trips[0] ?? null;
+  const [workerAnchors, setWorkerAnchors] = useState<CountryLabelAnchor[] | null>(null);
+  useEffect(() => {
+    if (!trip || !atlas || atlas.poles) {
+      setWorkerAnchors(null);
+      return;
+    }
+    let cancelled = false;
+    const worker = new Worker(new URL("./globe/outlineWorker.ts", import.meta.url), { type: "module" });
+    worker.onmessage = (event: MessageEvent<{ kind: string; anchors?: CountryLabelAnchor[] }>) => {
+      if (cancelled || event.data.kind !== "labels" || !event.data.anchors) return;
+      setWorkerAnchors(applyPhoneLabelAnchors(atlas, event.data.anchors));
+      worker.terminate();
+    };
+    worker.onerror = () => {
+      if (!cancelled) setWorkerAnchors([]);
+      worker.terminate();
+    };
+    worker.postMessage({
+      id: 1,
+      kind: "labels",
+      atlas,
+      route: trip.route,
+      stops: trip.stops.map((stop) => [stop.lon, stop.lat]),
+    });
+    return () => {
+      cancelled = true;
+      worker.terminate();
+    };
+  }, [trip, atlas]);
   const countryAnchors = useMemo<CountryLabelAnchor[]>(() => {
     if (!trip || !atlas) return [];
+    if (!atlas.poles) return workerAnchors ?? [];
     const anchors = countriesAlongTrip(
       atlas,
       trip.route,
       trip.stops.map((stop) => [stop.lon, stop.lat]),
     );
     return applyPhoneLabelAnchors(atlas, anchors);
-  }, [trip, atlas, phoneLayout]);
+  }, [trip, atlas, phoneLayout, workerAnchors]);
   const overlay = useMemo<TripOverlay | null>(() => {
     if (!trip) return null;
     return {

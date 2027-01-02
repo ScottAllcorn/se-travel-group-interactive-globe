@@ -650,6 +650,7 @@ async function measureVisible(page, scenario) {
     }
   });
   await settleFrames(page);
+  await page.evaluate(() => document.querySelector("canvas")?.globeSurface?.drawFrame?.());
   let canvasShot = decodePng(await page.locator("canvas.globe-canvas").screenshot());
   await page.evaluate(() => {
     const layer = document.querySelector(".flag-layer");
@@ -708,6 +709,7 @@ async function measureVisible(page, scenario) {
       });
       await page.waitForTimeout(80);
       await settleFrames(page);
+      await page.evaluate(() => document.querySelector("canvas")?.globeSurface?.drawFrame?.());
       canvasShot = decodePng(await page.locator("canvas.globe-canvas").screenshot());
       await page.evaluate(() => {
         const layer = document.querySelector(".flag-layer");
@@ -735,6 +737,7 @@ async function measureVisible(page, scenario) {
           ` route ${routePixel ? (routePixel.dist / canvasScale).toFixed(2) : "none"})`,
       );
       writeFileSync(`/tmp/flag-lock-fail-${stop.name.toLowerCase()}.png`, stagePng);
+      await page.evaluate(() => document.querySelector("canvas")?.globeSurface?.drawFrame?.());
       writeFileSync(`/tmp/flag-lock-fail-${stop.name.toLowerCase()}-canvas.png`, await page.locator("canvas.globe-canvas").screenshot());
       worst = Math.max(worst, LIMIT_PX);
       continue;
@@ -764,6 +767,7 @@ async function measureVisible(page, scenario) {
       );
       const cropName = `/tmp/flag-lock-fail-${stop.name.toLowerCase()}.png`;
       writeFileSync(cropName, stagePng);
+      await page.evaluate(() => document.querySelector("canvas")?.globeSurface?.drawFrame?.());
       writeFileSync(`/tmp/flag-lock-fail-${stop.name.toLowerCase()}-canvas.png`, await page.locator("canvas.globe-canvas").screenshot());
     }
   }

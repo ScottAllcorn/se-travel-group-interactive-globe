@@ -48,6 +48,18 @@ export function viteStaticCopy() {
         path.resolve("data/country-label-overrides.json"),
         path.join(destDir, "country-label-overrides.json"),
       );
+      await copyFile(
+        path.resolve("data/outlines-110m-noriver.json"),
+        path.join(destDir, "outlines-110m-noriver.json"),
+      );
+      await copyFile(
+        path.resolve("data/outlines-50m-noriver.json"),
+        path.join(destDir, "outlines-50m-noriver.json"),
+      );
+      await copyFile(
+        path.resolve("data/country-poles.json"),
+        path.join(destDir, "country-poles.json"),
+      );
     },
   };
 }

@@ -7,7 +7,10 @@ export const GEO_VERSIONS: Record<string, string> = {
   "/geo/countries-10m.json": "25110e2eb9455688",
   "/geo/central-europe-10m.json": "6c31e0c7bfd98994",
   "/geo/detail-tiles.json": "22812b1771f21357",
-  "/geo/country-label-overrides.json": "9659c66802268cc9"
+  "/geo/country-label-overrides.json": "9659c66802268cc9",
+  "/geo/outlines-110m-noriver.json": "32ae507aad9a2f60",
+  "/geo/outlines-50m-noriver.json": "d8788ad2cea7db0e",
+  "/geo/country-poles.json": "b4dc11f9cc81f0ac"
 };
 
 export function geoUrl(path: string): string {

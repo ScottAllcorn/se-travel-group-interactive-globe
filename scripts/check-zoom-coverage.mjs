@@ -155,6 +155,7 @@ async function assertCoverage(page, viewport, view, stepLabel) {
       node.style.visibility = "hidden";
     }
   });
+  await page.evaluate(() => document.querySelector("canvas")?.globeSurface?.drawFrame?.());
   const shot = await page.locator("canvas.globe-canvas").screenshot();
   await page.evaluate(() => {
     for (const node of document.querySelectorAll("[data-coverage-hidden]")) {

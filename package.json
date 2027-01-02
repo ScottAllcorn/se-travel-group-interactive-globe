@@ -29,6 +29,7 @@
     "test:flag-lock": "node scripts/check-flag-lock.mjs",
     "test:label-lock": "node scripts/check-label-lock.mjs",
     "test:frame-time": "node scripts/check-frame-time.mjs",
+    "test:visual": "node scripts/check-visual.mjs",
     "test:satellite-seams": "node scripts/check-satellite-seams.mjs",
     "test:satellite-zoom": "node scripts/check-satellite-zoom.mjs",
     "test:greeting": "node --experimental-strip-types scripts/check-greeting.ts",
